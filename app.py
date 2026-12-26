@@ -431,85 +431,132 @@ def scheduled_telemetry_task():
     refresh_telemetry_and_monitor(run_guards=True)
 
 
-# --- Scheduler Initialization ---
-scheduler = BackgroundScheduler(timezone=TIMEZONE, misfire_grace_time=300)
+# --- Scheduler Initialization (Fork-Safe & Self-Healing for Gunicorn/Render) ---
+scheduler = None
+_init_lock = threading.Lock()
+_started_pid = None
 
-billing_days_expr = inverter_control.get_billing_days_cron_expr()
-normal_days_expr = inverter_control.get_normal_days_cron_expr() if billing_days_expr else "*"
 
-scheduler.add_job(
-    scheduled_solar_task,
-    'cron',
-    day=normal_days_expr,
-    hour=SOLAR_HOURS,
-    minute=SOLAR_MINUTES,
-    id='job_set_solar',
-    name='Solar Priority Switch (Normal Days)'
-)
+def is_scheduler_thread_alive() -> bool:
+    """Checks if APScheduler's actual background thread is alive in the current process."""
+    if scheduler is None or not scheduler.running:
+        return False
+    t = getattr(scheduler, "_thread", None)
+    return bool(t is not None and t.is_alive())
 
-if billing_days_expr:
-    scheduler.add_job(
-        scheduled_solar_billing_task,
+
+def _create_and_start_scheduler():
+    """Creates a fresh BackgroundScheduler bound to the current worker process and registers all jobs."""
+    sched = BackgroundScheduler(timezone=TIMEZONE, misfire_grace_time=300)
+
+    billing_days_expr = inverter_control.get_billing_days_cron_expr()
+    normal_days_expr = inverter_control.get_normal_days_cron_expr() if billing_days_expr else "*"
+
+    sched.add_job(
+        scheduled_solar_task,
         'cron',
-        day=billing_days_expr,
-        hour=SOLAR_BILLING_HOURS,
-        minute=SOLAR_BILLING_MINUTES,
-        id='job_set_solar_billing',
-        name=f'Solar Priority Switch (Billing Days {billing_days_expr})'
+        day=normal_days_expr,
+        hour=SOLAR_HOURS,
+        minute=SOLAR_MINUTES,
+        id='job_set_solar',
+        name='Solar Priority Switch (Normal Days)'
     )
 
-scheduler.add_job(
-    scheduled_sbu_task,
-    'cron',
-    hour=SBU_HOURS,
-    minute=SBU_MINUTES,
-    id='job_set_sbu',
-    name='SBU Priority Switch + Daily Summary'
-)
+    if billing_days_expr:
+        sched.add_job(
+            scheduled_solar_billing_task,
+            'cron',
+            day=billing_days_expr,
+            hour=SOLAR_BILLING_HOURS,
+            minute=SOLAR_BILLING_MINUTES,
+            id='job_set_solar_billing',
+            name=f'Solar Priority Switch (Billing Days {billing_days_expr})'
+        )
 
-scheduler.add_job(
-    scheduled_status_task,
-    'cron',
-    hour=STATUS_HOURS,
-    minute=STATUS_MINUTES,
-    id='job_read_status',
-    name='Output Status Query'
-)
+    sched.add_job(
+        scheduled_sbu_task,
+        'cron',
+        hour=SBU_HOURS,
+        minute=SBU_MINUTES,
+        id='job_set_sbu',
+        name='SBU Priority Switch + Daily Summary'
+    )
 
-scheduler.add_job(
-    scheduled_telemetry_task,
-    'interval',
-    minutes=TELEMETRY_POLL_MINUTES,
-    id='job_telemetry_monitor',
-    name=f'Live Telemetry & Safety Guard (every {TELEMETRY_POLL_MINUTES}m)'
-)
+    sched.add_job(
+        scheduled_status_task,
+        'cron',
+        hour=STATUS_HOURS,
+        minute=STATUS_MINUTES,
+        id='job_read_status',
+        name='Output Status Query'
+    )
 
-if not scheduler.running:
-    scheduler.start()
-    logger.info(f"APScheduler started in timezone: {TIMEZONE_NAME} | Auth mode: {inverter_control.get_auth_mode()}")
-    for j in scheduler.get_jobs():
+    sched.add_job(
+        scheduled_telemetry_task,
+        'interval',
+        minutes=TELEMETRY_POLL_MINUTES,
+        id='job_telemetry_monitor',
+        name=f'Live Telemetry & Safety Guard (every {TELEMETRY_POLL_MINUTES}m)'
+    )
+
+    sched.start()
+    logger.info(
+        f"APScheduler started in PID={os.getpid()} | tz={TIMEZONE_NAME} | "
+        f"auth={inverter_control.get_auth_mode()} | thread_alive={bool(sched._thread and sched._thread.is_alive())}"
+    )
+    for j in sched.get_jobs():
         logger.info(f" - Configured Job '{j.id}': {j.name} (Next run: {j.next_run_time})")
+    return sched
 
 
-# Run initial status + telemetry fetch in background after 3s
 def initial_startup_sync():
-    time.sleep(3)
-    logger.info("Running startup initial telemetry & status sync...")
-    if inverter_control.get_auth_mode() in ("dynamic_login", "token_secret"):
-        res = refresh_telemetry_and_monitor(run_guards=False)
-        # Seed grid online baseline without alerting on cold boot
-        if res.get("telemetry") and res["telemetry"].get("success"):
-            with state_lock:
-                guard_state["last_grid_online"] = res["telemetry"].get("grid_online")
-                for w in (res.get("warnings") or {}).get("warnings") or []:
-                    guard_state["seen_warning_keys"].add(f"{w.get('id')}:{w.get('code')}:{w.get('gts')}")
-    else:
-        res = inverter_control.call_api('read-status', exit_on_failure=False, force=True)
-        record_activity('read-status', 'startup', res)
-        update_inverter_status_from_result('read-status', res)
+    time.sleep(2)
+    logger.info(f"Running startup initial telemetry & status sync in PID={os.getpid()}...")
+    try:
+        if inverter_control.get_auth_mode() in ("dynamic_login", "token_secret"):
+            res = refresh_telemetry_and_monitor(run_guards=False)
+            # Seed grid online baseline without alerting on cold boot
+            if res.get("telemetry") and res["telemetry"].get("success"):
+                with state_lock:
+                    guard_state["last_grid_online"] = res["telemetry"].get("grid_online")
+                    for w in (res.get("warnings") or {}).get("warnings") or []:
+                        guard_state["seen_warning_keys"].add(f"{w.get('id')}:{w.get('code')}:{w.get('gts')}")
+        else:
+            res = inverter_control.call_api('read-status', exit_on_failure=False, force=True)
+            record_activity('read-status', 'startup', res)
+            update_inverter_status_from_result('read-status', res)
+    except Exception as e:
+        logger.error(f"Startup sync error: {e}")
 
 
-threading.Thread(target=initial_startup_sync, daemon=True).start()
+def start_background_services():
+    """
+    Idempotently starts APScheduler and initial sync inside the active worker process.
+    Safe across Gunicorn fork() and self-heals if the background thread ever dies.
+    """
+    global scheduler, _started_pid
+    pid = os.getpid()
+    if _started_pid == pid and is_scheduler_thread_alive():
+        return
+
+    with _init_lock:
+        if _started_pid == pid and is_scheduler_thread_alive():
+            return
+        if scheduler is not None:
+            try:
+                scheduler.shutdown(wait=False)
+            except Exception:
+                pass
+        scheduler = _create_and_start_scheduler()
+        _started_pid = pid
+        threading.Thread(target=initial_startup_sync, daemon=True).start()
+
+
+@app.before_request
+def _ensure_background_services_alive():
+    """Guarantees APScheduler is alive in this worker PID on the very first HTTP/health request."""
+    if _started_pid != os.getpid() or not is_scheduler_thread_alive():
+        start_background_services()
 
 
 # --- Helper Functions for Endpoints ---
@@ -522,6 +569,8 @@ def check_api_key():
 
 def get_next_job_runs():
     runs = {}
+    if scheduler is None:
+        return runs
     for j in scheduler.get_jobs():
         if j.next_run_time:
             local_time = j.next_run_time.astimezone(TIMEZONE)
@@ -551,6 +600,8 @@ def get_next_job_runs():
 
 def get_next_solar_run():
     """Returns whichever solar job (normal 04:00 or billing 10:00) will run earliest."""
+    if scheduler is None:
+        return {"next_run": "Starting...", "time_until": "", "schedule_type": "Starting"}
     candidates = []
     for job_id in ("job_set_solar", "job_set_solar_billing"):
         job = scheduler.get_job(job_id)
@@ -604,7 +655,8 @@ def ping():
         "last_external_source": last_external_ping_source,
         "timezone": TIMEZONE_NAME,
         "current_time": now_local,
-        "scheduler_active": scheduler.running
+        "scheduler_active": is_scheduler_thread_alive(),
+        "worker_pid": os.getpid()
     }), 200
 
 
@@ -634,7 +686,8 @@ def health():
         "internal_health_checks": internal_health_counter,
         "timezone": TIMEZONE_NAME,
         "current_time": now_local,
-        "scheduler_active": scheduler.running
+        "scheduler_active": is_scheduler_thread_alive(),
+        "worker_pid": os.getpid()
     }), 200
 
 
@@ -648,6 +701,7 @@ def api_status():
     return jsonify({
         "service": "inverter-automator",
         "uptime": get_uptime_string(),
+        "worker_pid": os.getpid(),
         "timezone": TIMEZONE_NAME,
         "current_time_local": now_local,
         "current_time_utc": now_utc,
@@ -674,7 +728,8 @@ def api_status():
         },
         "next_solar_run": get_next_solar_run(),
         "next_scheduled_runs": get_next_job_runs(),
-        "scheduler_running": scheduler.running,
+        "scheduler_running": bool(scheduler and scheduler.running),
+        "scheduler_thread_alive": is_scheduler_thread_alive(),
         "recent_activities": list(activity_logs)
     })
 
@@ -1362,5 +1417,6 @@ def dashboard():
 
 
 if __name__ == '__main__':
+    start_background_services()
     logger.info(f"Starting Inverter Automator Web Server on port {PORT}...")
     app.run(host='0.0.0.0', port=PORT)
