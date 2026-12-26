@@ -28,11 +28,15 @@ except Exception:
     TIMEZONE_NAME = "Asia/Bangkok"
 
 # Schedules (Configurable via env vars, with defaults matching UTC+7 times)
-# 04:00, 04:10, 04:20 Bangkok time = 21:00, 21:10, 21:20 UTC
+# Normal days (all except billing days 24-26): 04:00, 04:10, 04:20 Bangkok time
 SOLAR_HOURS = os.environ.get("SOLAR_CRON_HOUR", "4").strip() or "4"
 SOLAR_MINUTES = os.environ.get("SOLAR_CRON_MINUTE", "0,10,20").strip() or "0,10,20"
 
-# 18:30 Bangkok time = 11:30 UTC
+# Billing days (default days 24, 25, 26): 10:00, 10:10, 10:20 Bangkok time
+SOLAR_BILLING_HOURS = os.environ.get("SOLAR_BILLING_CRON_HOUR", "10").strip() or "10"
+SOLAR_BILLING_MINUTES = os.environ.get("SOLAR_BILLING_CRON_MINUTE", "0,10,20").strip() or "0,10,20"
+
+# Every day: 18:30 Bangkok time = 11:30 UTC
 SBU_HOURS = os.environ.get("SBU_CRON_HOUR", "18").strip() or "18"
 SBU_MINUTES = os.environ.get("SBU_CRON_MINUTE", "30").strip() or "30"
 
@@ -175,9 +179,20 @@ def update_inverter_status_from_result(action, result):
 
 # --- Scheduled Task Callbacks ---
 def scheduled_solar_task():
-    logger.info("Executing scheduled SOLAR task")
+    logger.info("Executing scheduled SOLAR task (Normal schedule)")
     result = inverter_control.call_api('set-solar', exit_on_failure=False, force=False)
     record_activity('set-solar', 'scheduled', result)
+    update_inverter_status_from_result('set-solar', result)
+
+
+def scheduled_solar_billing_task():
+    is_billing, current_day = inverter_control.is_billing_skip_day(TIMEZONE_NAME)
+    if not is_billing:
+        logger.info(f"Skipping billing-day SOLAR task on non-billing date: {current_day}")
+        return
+    logger.info(f"Executing scheduled SOLAR task (Billing day {current_day} @ {SOLAR_BILLING_HOURS}:{SOLAR_BILLING_MINUTES})")
+    result = inverter_control.call_api('set-solar', exit_on_failure=False, force=True)
+    record_activity('set-solar', 'scheduled-billing', result)
     update_inverter_status_from_result('set-solar', result)
 
 
@@ -198,14 +213,29 @@ def scheduled_status_task():
 # --- Scheduler Initialization ---
 scheduler = BackgroundScheduler(timezone=TIMEZONE, misfire_grace_time=300)
 
+billing_days_expr = inverter_control.get_billing_days_cron_expr()
+normal_days_expr = inverter_control.get_normal_days_cron_expr() if billing_days_expr else "*"
+
 scheduler.add_job(
     scheduled_solar_task,
     'cron',
+    day=normal_days_expr,
     hour=SOLAR_HOURS,
     minute=SOLAR_MINUTES,
     id='job_set_solar',
-    name='Solar Priority Switch'
+    name='Solar Priority Switch (Normal Days)'
 )
+
+if billing_days_expr:
+    scheduler.add_job(
+        scheduled_solar_billing_task,
+        'cron',
+        day=billing_days_expr,
+        hour=SOLAR_BILLING_HOURS,
+        minute=SOLAR_BILLING_MINUTES,
+        id='job_set_solar_billing',
+        name=f'Solar Priority Switch (Billing Days {billing_days_expr})'
+    )
 
 scheduler.add_job(
     scheduled_sbu_task,
@@ -264,7 +294,13 @@ def get_next_job_runs():
             else:
                 mins = int(total_sec // 60)
                 hrs, rem_mins = divmod(mins, 60)
-                time_until = f"in {hrs}h {rem_mins}m" if hrs > 0 else f"in {rem_mins}m"
+                days_left, rem_hrs = divmod(hrs, 24)
+                if days_left > 0:
+                    time_until = f"in {days_left}d {rem_hrs}h {rem_mins}m"
+                elif hrs > 0:
+                    time_until = f"in {hrs}h {rem_mins}m"
+                else:
+                    time_until = f"in {rem_mins}m"
             runs[j.id] = {
                 "name": j.name,
                 "next_run": local_time.strftime("%Y-%m-%d %H:%M:%S"),
@@ -273,6 +309,28 @@ def get_next_job_runs():
         else:
             runs[j.id] = {"name": j.name, "next_run": "Paused", "time_until": ""}
     return runs
+
+
+def get_next_solar_run():
+    """Returns whichever solar job (normal 04:00 or billing 10:00) will run earliest."""
+    candidates = []
+    for job_id in ("job_set_solar", "job_set_solar_billing"):
+        job = scheduler.get_job(job_id)
+        if job and job.next_run_time:
+            candidates.append(job)
+    if not candidates:
+        return {"next_run": "Paused", "time_until": "", "schedule_type": "Paused"}
+    earliest = min(candidates, key=lambda j: j.next_run_time)
+    runs = get_next_job_runs()
+    info = runs.get(earliest.id, {"next_run": "Paused", "time_until": ""})
+    is_billing_job = earliest.id == "job_set_solar_billing"
+    return {
+        "job_id": earliest.id,
+        "next_run": info["next_run"],
+        "time_until": info["time_until"],
+        "is_billing": is_billing_job,
+        "schedule_type": "Billing Late Solar" if is_billing_job else "Normal Solar",
+    }
 
 
 # --- Routes ---
@@ -350,8 +408,13 @@ def api_status():
         "billing_gate": {
             "current_day": current_day,
             "skip_days": inverter_control.get_billing_skip_days(),
-            "skip_active": is_skip
+            "billing_days": inverter_control.get_billing_skip_days(),
+            "skip_active": is_skip,
+            "billing_period_active": is_skip,
+            "normal_solar_schedule": f"{SOLAR_HOURS.zfill(2)}:{SOLAR_MINUTES}",
+            "billing_solar_schedule": f"{SOLAR_BILLING_HOURS.zfill(2)}:{SOLAR_BILLING_MINUTES}",
         },
+        "next_solar_run": get_next_solar_run(),
         "next_scheduled_runs": get_next_job_runs(),
         "scheduler_running": scheduler.running,
         "recent_activities": list(activity_logs)
@@ -543,7 +606,7 @@ DASHBOARD_HTML = """
             <div>
                 <strong>📡 External Keep-Alive (/ping):</strong>
                 <span>{{ external_ping_counter }} external pings</span> •
-                <span>Last: {{ last_external_ping or 'None since boot (Configure UptimeRobot / cron-job.org to ping /ping every 5m)' }}</span>
+                <span>Last: {{ last_external_ping or 'None since boot (Configure UptimeRobot / cron-job.org to ping /ping every 5–10m)' }}</span>
                 {% if last_external_source %}<span>({{ last_external_source }})</span>{% endif %}
             </div>
             <div>Timezone: <strong>{{ timezone_name }}</strong></div>
@@ -576,13 +639,13 @@ DASHBOARD_HTML = """
             <div class="card">
                 <div class="card-title">
                     <span>☀️ Next Solar Switch</span>
-                    <span>{{ solar_schedule_label }}</span>
+                    <span>{{ next_solar_schedule_label }}</span>
                 </div>
                 <div class="card-value" style="color: var(--solar);">
-                    {{ next_runs.get('job_set_solar', {}).get('next_run', 'Paused') }}
+                    {{ next_solar.next_run }}
                 </div>
                 <div class="card-sub">
-                    {{ next_runs.get('job_set_solar', {}).get('time_until', '') }}
+                    {{ next_solar.time_until }} • {{ next_solar.schedule_type }}
                 </div>
             </div>
 
@@ -603,21 +666,21 @@ DASHBOARD_HTML = """
             <!-- Billing Gate Status -->
             <div class="card">
                 <div class="card-title">
-                    <span>📅 Billing Gate (Days {{ skip_days_str }})</span>
+                    <span>📅 Billing Period (Days {{ skip_days_str }})</span>
                     <span>Day {{ billing_day }}</span>
                 </div>
                 <div class="card-value" style="font-size: 18px;">
                     {% if billing_skip_active %}
-                        <span style="color: var(--solar);">⚠️ Auto-Skip Active</span>
+                        <span style="color: var(--solar);">⏰ Late Solar ({{ solar_billing_short }})</span>
                     {% else %}
-                        <span style="color: var(--sbu);">✅ Normal Schedule</span>
+                        <span style="color: var(--sbu);">✅ Normal Solar ({{ solar_normal_short }})</span>
                     {% endif %}
                 </div>
                 <div class="card-sub">
                     {% if billing_skip_active %}
-                        Today is day {{ billing_day }} (Billing period). Solar tasks auto-skip.
+                        Today is day {{ billing_day }} (Billing period). Solar starts at {{ solar_billing_short }} instead of {{ solar_normal_short }}.
                     {% else %}
-                        Days {{ skip_days_str }} skip solar mode automatically.
+                        Days {{ skip_days_str }} start Solar at {{ solar_billing_short }} instead of {{ solar_normal_short }}.
                     {% endif %}
                 </div>
             </div>
@@ -775,8 +838,16 @@ def dashboard():
     is_skip, current_day = inverter_control.is_billing_skip_day(TIMEZONE_NAME)
     skip_days_str = ", ".join(str(d) for d in inverter_control.get_billing_skip_days())
     solar_mins_display = SOLAR_MINUTES if "," in SOLAR_MINUTES else SOLAR_MINUTES.zfill(2)
+    solar_billing_mins_display = SOLAR_BILLING_MINUTES if "," in SOLAR_BILLING_MINUTES else SOLAR_BILLING_MINUTES.zfill(2)
     sbu_mins_display = SBU_MINUTES.zfill(2) if SBU_MINUTES.isdigit() else SBU_MINUTES
-    solar_label = f"{SOLAR_HOURS.zfill(2)}:{solar_mins_display} ({TIMEZONE_NAME})"
+
+    solar_normal_short = f"{SOLAR_HOURS.zfill(2)}:00"
+    solar_billing_short = f"{SOLAR_BILLING_HOURS.zfill(2)}:00"
+    next_solar = get_next_solar_run()
+    if next_solar.get("is_billing"):
+        next_solar_schedule_label = f"{SOLAR_BILLING_HOURS.zfill(2)}:{solar_billing_mins_display} (Billing)"
+    else:
+        next_solar_schedule_label = f"{SOLAR_HOURS.zfill(2)}:{solar_mins_display} ({TIMEZONE_NAME})"
     sbu_label = f"{SBU_HOURS.zfill(2)}:{sbu_mins_display} ({TIMEZONE_NAME})"
 
     return render_template_string(
@@ -786,7 +857,10 @@ def dashboard():
         last_external_ping=last_external_ping_time,
         last_external_source=last_external_ping_source,
         timezone_name=TIMEZONE_NAME,
-        solar_schedule_label=solar_label,
+        next_solar=next_solar,
+        next_solar_schedule_label=next_solar_schedule_label,
+        solar_normal_short=solar_normal_short,
+        solar_billing_short=solar_billing_short,
         sbu_schedule_label=sbu_label,
         auth_status=inverter_control.get_auth_status(),
         inverter_mode=latest_inverter_status,

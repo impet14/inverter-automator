@@ -17,6 +17,10 @@ services:
         value: "4"
       - key: SOLAR_CRON_MINUTE
         value: "0,10,20"
+      - key: SOLAR_BILLING_CRON_HOUR
+        value: "10"
+      - key: SOLAR_BILLING_CRON_MINUTE
+        value: "0,10,20"
       - key: SBU_CRON_HOUR
         value: "18"
       - key: SBU_CRON_MINUTE
@@ -26,7 +30,7 @@ services:
       - key: STATUS_CRON_MINUTE
         value: "0"
       - key: BILLING_SKIP_DAYS
-        value: "24,25"
+        value: "24,25,26"
       - key: SHINEMONITOR_COMPANY_KEY
         value: "bnrl_frRFjEz8Mkn"
       - key: SHINEMONITOR_BASE_URL

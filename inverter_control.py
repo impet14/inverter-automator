@@ -29,15 +29,15 @@ DEFAULT_DEVCODE = "2477"
 DEFAULT_DEVADDR = "5"
 
 DEFAULT_TIMEZONE = "Asia/Bangkok"
-DEFAULT_BILLING_SKIP_DAYS = "24,25"
+DEFAULT_BILLING_SKIP_DAYS = "24,25,26"
 
 DEFAULT_BASE_URL = "http://android.shinemonitor.com/public/"
 DEFAULT_COMPANY_KEY = "bnrl_frRFjEz8Mkn"
 DEFAULT_AUTH_ACTION = "authSource"
 CLIENT_SUFFIX = "&source=1&_app_client_=android&_app_id_=com.eybond.smartclient.ess&_app_version_=3.43.0.1"
 
-# ShineMonitor error codes that indicate an expired/invalid session token or signature
-AUTH_ERROR_CODES = {4, 10, 11, 12, 13, 14}
+# ShineMonitor error codes that indicate an expired/invalid session token, salt, or signature
+AUTH_ERROR_CODES = {4, 5, 10, 11, 12, 13, 14}
 
 # Legacy static URL signatures (fallback only when SHINEMONITOR_USERNAME/PASSWORD and INVERTER_SECRET are not set)
 LEGACY_STATIC_SIGNS = {
@@ -291,12 +291,27 @@ def get_billing_skip_days() -> list:
     for part in raw.split(","):
         part = part.strip()
         if part.isdigit():
-            days.append(int(part))
-    return days
+            d = int(part)
+            if 1 <= d <= 31 and d not in days:
+                days.append(d)
+    return sorted(days)
+
+
+def get_billing_days_cron_expr() -> str:
+    """Returns comma-separated day numbers for billing period (e.g. '24,25,26')."""
+    days = get_billing_skip_days()
+    return ",".join(str(d) for d in days)
+
+
+def get_normal_days_cron_expr() -> str:
+    """Returns comma-separated non-billing day numbers (e.g. '1,2,...,23,27,...,31')."""
+    billing = set(get_billing_skip_days())
+    normal = [str(d) for d in range(1, 32) if d not in billing]
+    return ",".join(normal)
 
 
 def is_billing_skip_day(tz_name=None) -> tuple:
-    """Checks if today is within billing skip dates (default 24th and 25th in Asia/Bangkok)."""
+    """Checks if today is within billing period dates (default 24th–26th in Asia/Bangkok)."""
     tz_name = tz_name or _env("TIMEZONE", DEFAULT_TIMEZONE)
     try:
         tz = pytz.timezone(tz_name)
@@ -381,11 +396,11 @@ def call_api(action: str, exit_on_failure: bool = False, force: bool = False) ->
 
     description = ACTION_DESCRIPTIONS[action]
 
-    # Date Gate Check for set-solar (skips on billing adjustment days unless forced)
+    # Date Gate Check for set-solar (skips early schedule on billing period days unless forced)
     if action == 'set-solar' and not force:
         is_skip, current_day = is_billing_skip_day()
         if is_skip:
-            skip_msg = f"Skipped scheduled Solar task for billing period date: {current_day}"
+            skip_msg = f"Skipped early Solar task for billing period date: {current_day} (runs at 10:00 AM instead)"
             logger.info(skip_msg)
             return {
                 "success": True,

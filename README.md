@@ -60,7 +60,7 @@ By running this service on **Render's Free Web Service tier** and pinging it eve
 ```mermaid
 flowchart TD
     subgraph KeepAlive["📡 Keep-Alive Engine"]
-        UR["🤖 UptimeRobot (Ping every 5m)"] -->|GET /health| APP["🌐 Render Web Service (app.py)"]
+        UR["🤖 UptimeRobot (Ping every 5–10m)"] -->|GET /ping| APP["🌐 Render Web Service (app.py)"]
     end
 
     subgraph Service["⚡ Render 24/7 Service"]
@@ -68,17 +68,15 @@ flowchart TD
         APP --> DASH["📊 Web Dashboard UI (/)"]
         APP --> REST["🎛️ REST API (/api/trigger)"]
         
-        SCHED -->|04:00, 04:10, 04:20| GATE{"📅 Billing Gate (24th–25th?)"}
-        SCHED -->|18:30| SBU["🔋 set-sbu"]
+        SCHED -->|Days 1–23, 27–31 @ 04:00, 04:10, 04:20| SOLAR["☀️ set-solar"]
+        SCHED -->|Days 24–26 @ 10:00, 10:10, 10:20| SOLAR
+        SCHED -->|Every day @ 18:30| SBU["🔋 set-sbu"]
         SCHED -->|Every 4h| STATUS["📊 read-status"]
-        
-        GATE -->|Normal Day| SOLAR["☀️ set-solar"]
-        GATE -->|Day 24-25| SKIP["⏭️ Auto-Skip"]
     end
 
-    subgraph ShineMonitor["☁️ ShineMonitor Cloud"]
-        SOLAR -->|ctrlDevice val=1| API["🌐 ShineMonitor API"]
-        SBU -->|ctrlDevice val=2| API
+    subgraph ShineMonitor["☁️ ShineMonitor / SmartESS Cloud"]
+        SOLAR -->|ctrlDevice val=1 (Dynamic SHA-1)| API["🌐 ShineMonitor API"]
+        SBU -->|ctrlDevice val=2 (Dynamic SHA-1)| API
         STATUS -->|queryDeviceCtrlValue| API
     end
 
@@ -100,13 +98,14 @@ flowchart TD
 | Feature | Description |
 |---|---|
 | ⏱️ **Zero-Delay Scheduling** | Runs via `APScheduler` in local timezone (`Asia/Bangkok`), eliminating GitHub Actions delay |
-| 🛡️ **24/7 Keep-Alive** | UptimeRobot pings `/health` every 5 mins, keeping Render free tier active indefinitely |
+| 🔐 **Dynamic SHA-1 Auto-Login** | Automatically logs in via SmartESS/ShineMonitor `authSource` and computes fresh SHA-1 signatures — never fails with `ERR_SIGN` |
+| 🛡️ **24/7 Keep-Alive** | UptimeRobot / cron-job.org pings `/ping` every 5–10 mins, keeping Render free tier active indefinitely |
 | 🎛️ **Web Dashboard UI** | Mobile-friendly dark theme dashboard displaying live status, countdowns, and action buttons |
 | 📱 **LINE Push Alerts** | Instant notification on LINE Messenger with formatted debug payload and status icon |
-| 📅 **Billing Period Auto-Skip** | Automatically skips Solar switching on the 24th–25th of each month (configurable) |
-| 🔄 **Retry & Resilience** | Retries failed commands up to 3 times with exponential/delay backoff |
+| 📅 **Billing Period Late Solar** | Automatically shifts Solar start from **04:00 AM → 10:00 AM** on days **24–26** of each month (configurable) |
+| 🔄 **Retry & Resilience** | Retries failed commands up to 3 times and auto-reauthenticates if a session token expires |
 | 🔌 **REST API & Webhooks** | Trigger commands remotely via simple HTTP POST/GET requests from shortcuts or automations |
-| 🔐 **Configurable via Env Vars** | No secrets stored in git; customize schedules, tokens, and device codes via Render dashboard |
+| ⚙️ **Configurable via Env Vars** | No secrets stored in git; customize schedules, credentials, and device codes via Render dashboard |
 
 ---
 
@@ -154,29 +153,31 @@ You can deploy directly using Render's Blueprint or create a manual Web Service:
 | `LINE_CHANNEL_ACCESS_TOKEN` | **(Required)** LINE Messaging API channel access token | `e.g. eyJ...` |
 | `LINE_USER_ID` | **(Required)** Your personal LINE User ID | `e.g. U12345678...` |
 | `TIMEZONE` | Timezone for scheduler and dashboard | `Asia/Bangkok` |
-| `SOLAR_CRON_HOUR` | Hour(s) for Solar mode switch | `4` |
-| `SOLAR_CRON_MINUTE` | Minute(s) for Solar mode switch | `0,10,20` |
+| `SOLAR_CRON_HOUR` | Hour(s) for Solar switch on normal days (days 1–23, 27–31) | `4` |
+| `SOLAR_CRON_MINUTE` | Minute(s) for Solar switch on normal days | `0,10,20` |
+| `SOLAR_BILLING_CRON_HOUR` | Hour(s) for Solar switch on billing days (days 24–26) | `10` |
+| `SOLAR_BILLING_CRON_MINUTE` | Minute(s) for Solar switch on billing days | `0,10,20` |
 | `SBU_CRON_HOUR` | Hour(s) for SBU mode switch | `18` |
 | `SBU_CRON_MINUTE` | Minute(s) for SBU mode switch | `30` |
 | `STATUS_CRON_HOUR` | Hour(s) for silent status query | `*/4` |
-| `BILLING_SKIP_DAYS` | Day numbers to skip Solar switch | `24,25` |
+| `BILLING_SKIP_DAYS` | Day numbers that shift Solar start from 04:00 → 10:00 | `24,25,26` |
 | `API_KEY` | *(Optional)* Protects `/api/trigger` endpoint | *(Optional)* |
 
 ---
 
 ## 📡 UptimeRobot / cron-job.org Keep-Alive Setup
 
-Render free web services spin down after **15 minutes** of HTTP inactivity. An external pinger prevents this by pinging `/ping` every **5 minutes**.
+Render free web services spin down after **15 minutes** of HTTP inactivity. An external pinger prevents this by pinging `/ping` every **5–10 minutes** (must be under 15 minutes).
 
 1. Create a free account at [UptimeRobot.com](https://uptimerobot.com) (or [cron-job.org](https://cron-job.org/) as a reliable backup/alternative).
 2. Click **+ Add New Monitor**:
    - **Monitor Type**: `HTTP(s)`
    - **Friendly Name**: `Inverter Automator Keep-Alive`
    - **URL (or IP)**: `https://<YOUR-RENDER-APP-NAME>.onrender.com/ping`
-   - **Monitoring Interval**: `Every 5 minutes`
+   - **Monitoring Interval**: `Every 5–10 minutes`
 3. Click **Create Monitor**.
 
-🎉 **That's it!** Pinging `/ping` every 5 minutes keeps your Render service awake 24/7/365, and the dashboard tracks external keep-alive pings separately from Render's internal health checks!
+🎉 **That's it!** Pinging `/ping` every 5–10 minutes keeps your Render service awake 24/7/365 without calling ShineMonitor, and the dashboard tracks external keep-alive pings separately from Render's internal health checks!
 
 ---
 
@@ -185,12 +186,13 @@ Render free web services spin down after **15 minutes** of HTTP inactivity. An e
 Open your Render URL (`https://<YOUR-APP>.onrender.com/`) in any browser or mobile phone:
 
 - **Live Inverter State**: Displays whether the inverter is in Solar, SBU, or Utility mode with timestamp.
-- **Schedule Countdown**: Displays exact next run times for Solar switch, SBU switch, and status queries.
-- **Billing Gate Status**: Indicates whether today is an auto-skip billing period date (24th–25th).
+- **Schedule Countdown**: Displays exact next run times for Solar switch (automatically showing `04:00` or `10:00 Billing`), SBU switch, and status queries.
+- **Billing Period Status**: Indicates whether today is a billing period date (**24th–26th**, 10:00 AM Solar start).
 - **Manual Control**:
   - `☀️ Switch to Solar (val=1)`
   - `🔋 Switch to SBU (val=2)`
   - `📊 Query Inverter Status`
+  - `🔐 Refresh Auth Session`
   - `Override billing skip (Force)` checkbox to run regardless of the date.
 - **Activity Log**: Shows recent execution history, HTTP status codes, and debug responses.
 
@@ -200,14 +202,15 @@ Open your Render URL (`https://<YOUR-APP>.onrender.com/`) in any browser or mobi
 
 The default schedule is calibrated for tropical solar conditions (Bangkok time, UTC+7):
 
-| Time (UTC+7) | Action | Mode | Description |
-|---|---|---|---|
-| **04:00, 04:10, 04:20** | `set-solar` | `val=1` | Switches to Solar-first before sunrise (Retries 3x to ensure delivery; auto-skips on days 24–25) |
-| **18:30** | `set-sbu` | `val=2` | Switches to Battery-first (SBU) in the evening |
-| **Every 4 hours** | `read-status` | Query | Silent status query (updates dashboard, no LINE spam) |
+| Days of Month | Time (UTC+7) | Action | Mode | Description |
+|---|---|---|---|---|
+| **Days 1–23, 27–31** | **04:00, 04:10, 04:20** | `set-solar` | `val=1` | Switches to Solar-first early morning (3 slots to guarantee delivery) |
+| **Days 24–26 (Billing)** | **10:00, 10:10, 10:20** | `set-solar` | `val=1` | Late Solar-first start during monthly billing period (04:00 is skipped) |
+| **Every day** | **18:30** | `set-sbu` | `val=2` | Switches to Battery-first (SBU) in the evening |
+| **Every day** | **Every 4 hours** | `read-status` | Query | Silent status query (updates dashboard, no LINE spam) |
 
-### Billing Adjustment Period (24th–25th)
-To prevent unexpected utility tariff switching during monthly billing adjustment days, `set-solar` is automatically skipped on the **24th and 25th** of each month.
+### Billing Adjustment Period (24th–26th)
+During monthly utility billing days (**24th, 25th, and 26th** of each month), Solar mode automatically shifts from **04:00 AM → 10:00 AM** (`Asia/Bangkok`).
 You can override this anytime via the Web Dashboard or API by toggling **Force**.
 
 ---

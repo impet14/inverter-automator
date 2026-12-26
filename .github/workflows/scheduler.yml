@@ -15,15 +15,16 @@ on:
           - set-solar
           - set-sbu
       ignore_date_skip:
-        description: 'Override date restriction (24th-25th)?'
+        description: 'Override billing date restriction (24th-26th)?'
         type: boolean
         default: true
 
   # Schedule triggers migrated to Render 24/7 Web Service (kept commented out to prevent duplicate runs)
   # schedule:
-  #   - cron: '0,10,20 21 * * *'  # Solar Logic (04:00, 04:10, 04:20 UTC+7)
+  #   - cron: '0,10,20 21 * * *'  # Solar Logic - Normal days (04:00, 04:10, 04:20 UTC+7, days 1-23 & 27-31)
+  #   - cron: '0,10,20 3 * * *'   # Solar Logic - Billing days (10:00, 10:10, 10:20 UTC+7, days 24-26)
   #   - cron: '30 11 * * *'       # SBU Logic (18:30 UTC+7)
-  #   - cron: '0 */4 * * *'        # Status Check
+  #   - cron: '0 */4 * * *'       # Status Check
 
 jobs:
   execute-command:
