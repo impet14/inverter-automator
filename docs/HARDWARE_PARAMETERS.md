@@ -104,26 +104,27 @@ Settings read directly from the inverter's EEPROM:
 | **Battery Equalization Voltage** | `58.4 V` | `4549` |
 | **Battery Equalized Time / Timeout / Interval** | `60 min` / `120 min` / `30 day` | `4550` / `4551` / `4552` |
 
-### System Flags & Protections (`Register 4535` Bitmask)
-> **Important Quirk on `POW-HVM6.2M-48V-N` (`devcode=2477`):** Eybond's `queryDeviceLastData` bitmask decoder for `Reg 4535` (`0x0164` = bits 2, 5, 6, 8 set) does not match every firmware bit position on `POW-HVM6.2M-48V-N`. For example, **`Record Fault Code` is confirmed `Enable` in the SmartESS Control menu** (`queryDeviceCtrlValue&id=cts_record_fault_code`), even though `queryDeviceLastData` displays it as `Prohibited`. Always verify boolean protection flags via SmartESS **Control** or `queryDeviceCtrlValue` rather than `queryDeviceLastData`.
+### System Flags & Protections (`Register 4535` Bitmask — Screenshot Verified!)
+> **Important Quirk Confirmed on `POW-HVM6.2M-48V-N` (`devcode=2477`):** Raw `Reg 4535` is `0x0164` (`0b0000_0001_0110_0100`, **4 bits set**: bits `2, 5, 6, 8`), matching the **exact 4 `Enable` toggles** in SmartESS Device Control. Eybond's `queryDeviceLastData` cloud parser uses a different bit layout and mislabels several flags (e.g., showing `Buzzer Alarm` and `Equalization Immediately` as `Enable` when they are actually `Prohibited`). Always trust SmartESS **Device Control** (`queryDeviceCtrlValue`) for boolean flags.
 
-| Setting | `queryDeviceLastData` Value | Verified in SmartESS Control | Register `4535` Mapped Bit |
-|---|---|---|---|
-| **Record Fault Code** | `Prohibited` *(bitmask mismatch)* | **`Enable`** ✅ | `0x0001` |
-| **Battery Equalization** | `Prohibited` | Verify in Control | `0x0002` |
-| **Battery Equalization Activated Immediately** | `Enable` | Verify in Control | `0x0004` |
-| **Buzzer Alarm** | `Enable` | Verify in Control | `0x0100` |
-| **Power Saving Mode** | `Prohibited` | Verify in Control | `0x0200` |
-| **LCD Backlight** | `Prohibited` | Verify in Control | `0x0400` |
-| **Overload Auto Restart** | `Prohibited` | Verify in Control | `0x0800` |
-| **Over Temperature Auto Restart** | `Prohibited` | Verify in Control | `0x1000` |
-| **Beeps While Primary Source Interrupt** | `Prohibited` | Verify in Control | `0x2000` |
-| **Auto Return to Default LCD Screen** | `Prohibited` | Verify in Control | `0x4000` |
-| **Transfer to Bypass @ Overload** | `Prohibited` | Verify in Control | `0x8000` |
+| Setting | True Value (SmartESS Control) | `queryDeviceLastData` (Buggy) |
+|---|---|---|
+| **Buzzer Alarm** | **`Prohibited`** | ~~`Enable`~~ *(mismatch)* |
+| **Beeps While Primary Source Interrupt** | **`Enable`** ✅ | ~~`Prohibited`~~ *(mismatch)* |
+| **LCD Backlight** | **`Enable`** ✅ | ~~`Prohibited`~~ *(mismatch)* |
+| **Return To The Main LCD Page** | **`Enable`** ✅ | ~~`Prohibited`~~ *(mismatch)* |
+| **Power Saving Mode** | **`Prohibited`** | `Prohibited` |
+| **Over Temperature Auto Restart** | **`Prohibited`** | `Prohibited` |
+| **Record Fault Code** | **`Enable`** ✅ | ~~`Prohibited`~~ *(mismatch)* |
+| **Restore Defaults** | **`Prohibited`** | — |
+| **Battery Equalization** | **`Prohibited`** | `Prohibited` |
+| **Battery Equalization Activated Immediately** | **`Prohibited`** | ~~`Enable`~~ *(mismatch)* |
+| **Overload Auto Restart** | **`Prohibited`** | `Prohibited` |
+| **Transfer To Bypass Overload** | **`Prohibited`** | `Prohibited` |
 
 > **Configuration Notes:**
 > - **Smart Battery Guard Alignment:** Because this unit's comeback-to-utility voltage is `43.0V` and low-cutoff is `40.0V` (and resting voltage at 66% SOC is `46.8V`), the Render Smart Battery Guard defaults are calibrated to **`BATTERY_MIN_SOC = 25%`** and **`BATTERY_MIN_VOLTAGE = 44.0V`**.
-> - **Auto-Restart Checks:** If you want unattended recovery after an overload or overheat trip, check **Overload Auto Restart** and **Over Temperature Auto Restart** directly inside the SmartESS Control menu (don't rely on `queryDeviceLastData` for those flags).
+> - **Auto-Restart Checks:** `Overload Auto Restart`, `Over Temperature Auto Restart`, and `Transfer To Bypass Overload` are all currently **`Prohibited`**. If you want unattended automatic recovery after an overload or overheat trip (or automatic bypass to Grid on overload), you can toggle them to `Enable` in SmartESS Device Control.
 
 ---
 
@@ -219,7 +220,7 @@ Implemented in `inverter_control.py` → `parse_raw_modbus_blocks()`.
 | `4529` | `0x0000` | `0` | Warning / Fault Code (High) |
 | `4530` | `0x0000` | `0` | Error / Fault Code (`0 = No Fault`) |
 | `4531–4534` | `0x23f9..0x0002` | `9209, 230, 5243, 2` | Internal firmware/calibration metadata |
-| `4535` | `0x0164` | `356` | Settings Bitmask (`Buzzer + EqImmediate` enabled) |
+| `4535` | `0x0164` | `356` | Settings Bitmask (`0b101100100` — 4 bits set: `LCD Backlight`, `Beeps on Interrupt`, `Return to Main LCD`, `Record Fault Code`) |
 | `4536` | `0x0002` | `2` | Charger Source Priority (`2 = Solar only`) |
 | `4537` | `0x0001` | `1` | Output Source Priority (`1 = Solar`) |
 | `4538` | `0x0000` | `0` | AC Input Range (`0 = Appliance`) |
