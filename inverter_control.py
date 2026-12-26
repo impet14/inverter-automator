@@ -698,10 +698,22 @@ def fetch_ctrl_fields() -> dict:
 
 
 def discover_device_capabilities() -> dict:
-    """Read-only probe of live telemetry, control fields, plants, daily kWh, and warnings."""
+    """Read-only probe of live telemetry, raw sensor tables, control fields, plants, daily kWh, and warnings."""
     dev = get_device_config()
     dp = _dev_params()
     today_str = datetime.now(pytz.timezone(_env("TIMEZONE", DEFAULT_TIMEZONE))).strftime("%Y-%m-%d")
+
+    # Also inspect raw register endpoints to discover every sensor (e.g. temperature, BMS, etc.)
+    one_day = call_raw_action("queryDeviceDataOneDay", f"{dp}&date={today_str}", timeout=20)
+    one_day_summary = {"success": one_day.get("success")}
+    if one_day.get("success") and isinstance(one_day.get("data"), dict):
+        titles = one_day["data"].get("title") or []
+        rows = one_day["data"].get("row") or []
+        one_day_summary["titles"] = titles
+        one_day_summary["row_count"] = len(rows)
+        one_day_summary["latest_row"] = rows[-1] if rows else None
+    else:
+        one_day_summary["raw"] = one_day.get("raw")
 
     return {
         "device": dev,
@@ -710,6 +722,10 @@ def discover_device_capabilities() -> dict:
         "daily_energy": fetch_daily_solar_kwh(today_str),
         "warnings": fetch_device_warnings(),
         "controls": fetch_ctrl_fields(),
+        "raw_device_last_data": call_raw_action("queryDeviceLastData", dp, timeout=15),
+        "raw_one_day_columns": one_day_summary,
+        "raw_device_pars": call_raw_action("queryDevicePars", dp, timeout=15),
+        "raw_bms_last_data": call_raw_action("queryDeviceBmsLastData", dp, timeout=15),
         "plants": call_raw_action("queryPlants", "", timeout=15),
     }
 
