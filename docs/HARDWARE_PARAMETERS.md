@@ -105,24 +105,25 @@ Settings read directly from the inverter's EEPROM:
 | **Battery Equalized Time / Timeout / Interval** | `60 min` / `120 min` / `30 day` | `4550` / `4551` / `4552` |
 
 ### System Flags & Protections (`Register 4535` Bitmask)
-| Setting | Observed Value | Register `4535` Bit |
-|---|---|---|
-| **Record Fault Code** | `Prohibited` | `0x0001` |
-| **Battery Equalization** | `Prohibited` | `0x0002` |
-| **Battery Equalization Activated Immediately** | `Enable` | `0x0004` |
-| **Buzzer Alarm** | `Enable` | `0x0100` |
-| **Power Saving Mode** | `Prohibited` | `0x0200` |
-| **LCD Backlight** | `Prohibited` | `0x0400` |
-| **Overload Auto Restart** | `Prohibited` | `0x0800` |
-| **Over Temperature Auto Restart** | `Prohibited` | `0x1000` |
-| **Beeps While Primary Source Interrupt** | `Prohibited` | `0x2000` |
-| **Auto Return to Default LCD Screen** | `Prohibited` | `0x4000` |
-| **Transfer to Bypass @ Overload** | `Prohibited` | `0x8000` |
+> **Important Quirk on `POW-HVM6.2M-48V-N` (`devcode=2477`):** Eybond's `queryDeviceLastData` bitmask decoder for `Reg 4535` (`0x0164` = bits 2, 5, 6, 8 set) does not match every firmware bit position on `POW-HVM6.2M-48V-N`. For example, **`Record Fault Code` is confirmed `Enable` in the SmartESS Control menu** (`queryDeviceCtrlValue&id=cts_record_fault_code`), even though `queryDeviceLastData` displays it as `Prohibited`. Always verify boolean protection flags via SmartESS **Control** or `queryDeviceCtrlValue` rather than `queryDeviceLastData`.
 
-> **Configuration Review Notes:**
-> - **`Record Fault Code`** (`Prohibited`): Consider enabling if you want fault history persisted on the inverter LCD.
-> - **`Overload Auto Restart`** & **`Over Temperature Auto Restart`** (`Prohibited`): If a trip occurs unattended, the inverter remains off until manually reset unless enabled.
+| Setting | `queryDeviceLastData` Value | Verified in SmartESS Control | Register `4535` Mapped Bit |
+|---|---|---|---|
+| **Record Fault Code** | `Prohibited` *(bitmask mismatch)* | **`Enable`** ✅ | `0x0001` |
+| **Battery Equalization** | `Prohibited` | Verify in Control | `0x0002` |
+| **Battery Equalization Activated Immediately** | `Enable` | Verify in Control | `0x0004` |
+| **Buzzer Alarm** | `Enable` | Verify in Control | `0x0100` |
+| **Power Saving Mode** | `Prohibited` | Verify in Control | `0x0200` |
+| **LCD Backlight** | `Prohibited` | Verify in Control | `0x0400` |
+| **Overload Auto Restart** | `Prohibited` | Verify in Control | `0x0800` |
+| **Over Temperature Auto Restart** | `Prohibited` | Verify in Control | `0x1000` |
+| **Beeps While Primary Source Interrupt** | `Prohibited` | Verify in Control | `0x2000` |
+| **Auto Return to Default LCD Screen** | `Prohibited` | Verify in Control | `0x4000` |
+| **Transfer to Bypass @ Overload** | `Prohibited` | Verify in Control | `0x8000` |
+
+> **Configuration Notes:**
 > - **Smart Battery Guard Alignment:** Because this unit's comeback-to-utility voltage is `43.0V` and low-cutoff is `40.0V` (and resting voltage at 66% SOC is `46.8V`), the Render Smart Battery Guard defaults are calibrated to **`BATTERY_MIN_SOC = 25%`** and **`BATTERY_MIN_VOLTAGE = 44.0V`**.
+> - **Auto-Restart Checks:** If you want unattended recovery after an overload or overheat trip, check **Overload Auto Restart** and **Over Temperature Auto Restart** directly inside the SmartESS Control menu (don't rely on `queryDeviceLastData` for those flags).
 
 ---
 
