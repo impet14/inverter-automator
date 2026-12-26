@@ -100,9 +100,12 @@ flowchart TD
 | ⏱️ **Zero-Delay Scheduling** | Runs via `APScheduler` in local timezone (`Asia/Bangkok`), eliminating GitHub Actions delay |
 | 🔐 **Dynamic SHA-1 Auto-Login** | Automatically logs in via SmartESS/ShineMonitor `authSource` and computes fresh SHA-1 signatures — never fails with `ERR_SIGN` |
 | 🛡️ **24/7 Keep-Alive** | UptimeRobot / cron-job.org pings `/ping` every 5–10 mins, keeping Render free tier active indefinitely |
-| 🎛️ **Web Dashboard UI** | Mobile-friendly dark theme dashboard displaying live status, countdowns, and action buttons |
-| 📱 **LINE Push Alerts** | Instant notification on LINE Messenger with formatted debug payload and status icon |
+| 🎛️ **Live Telemetry Dashboard** | Dark-mode dashboard with real-time Battery SOC %, Voltage, PV Watts, Today's kWh, Home Load, Grid status, and Control Explorer |
+| 🛡️ **Smart Battery Guard** | Auto-switches SBU → Solar/Grid early if Battery SOC ≤ 25% or Voltage ≤ 44.0V (2-reading debounce + cooldown) |
+| 🚨 **Grid Outage & Fault Alerts** | Instant LINE alerts on Grid outage/restore, inverter fault state, and new hardware warnings |
+| 📊 **Daily Solar Summary (18:30)** | Includes today's total Solar yield (kWh), Battery SOC/Voltage, PV/Load, and Grid status in the 18:30 LINE notification |
 | 📅 **Billing Period Late Solar** | Automatically shifts Solar start from **04:00 AM → 10:00 AM** on days **24–26** of each month (configurable) |
+| 🔧 **Control Explorer (`/api/controls`)** | Read-only inspector listing all 31 controllable settings exposed by your inverter (`devcode=2477`) |
 | 🔄 **Retry & Resilience** | Retries failed commands up to 3 times and auto-reauthenticates if a session token expires |
 | 🔌 **REST API & Webhooks** | Trigger commands remotely via simple HTTP POST/GET requests from shortcuts or automations |
 | ⚙️ **Configurable via Env Vars** | No secrets stored in git; customize schedules, credentials, and device codes via Render dashboard |
@@ -161,6 +164,13 @@ You can deploy directly using Render's Blueprint or create a manual Web Service:
 | `SBU_CRON_MINUTE` | Minute(s) for SBU mode switch | `30` |
 | `STATUS_CRON_HOUR` | Hour(s) for silent status query | `*/4` |
 | `BILLING_SKIP_DAYS` | Day numbers that shift Solar start from 04:00 → 10:00 | `24,25,26` |
+| `TELEMETRY_POLL_MINUTES` | Cloud telemetry & safety guard poll interval (read-only, zero EEPROM wear) | `5` |
+| `BATTERY_GUARD_ENABLED` | Auto-switch SBU → Solar/Grid on low battery | `true` |
+| `BATTERY_MIN_SOC` | Battery SOC % threshold for Smart Battery Guard | `25` |
+| `BATTERY_MIN_VOLTAGE` | Battery voltage (V) threshold for Smart Battery Guard | `44.0` |
+| `BATTERY_GUARD_COOLDOWN_MIN` | Minimum cooldown minutes between battery guard switches | `60` |
+| `GRID_ALERT_ENABLED` | Send LINE alerts on Grid outage & restore | `true` |
+| `FAULT_ALERT_ENABLED` | Send LINE alerts on new inverter faults/warnings | `true` |
 | `API_KEY` | *(Optional)* Protects `/api/trigger` endpoint | *(Optional)* |
 
 ---

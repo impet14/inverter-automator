@@ -44,6 +44,16 @@ SBU_MINUTES = os.environ.get("SBU_CRON_MINUTE", "30").strip() or "30"
 STATUS_HOURS = os.environ.get("STATUS_CRON_HOUR", "*/4").strip() or "*/4"
 STATUS_MINUTES = os.environ.get("STATUS_CRON_MINUTE", "0").strip() or "0"
 
+# Telemetry polling & Smart Safety Guards (defaults tuned for 48V devcode=2477: 43V comeback / 40V cutoff)
+TELEMETRY_POLL_MINUTES = max(2, int(os.environ.get("TELEMETRY_POLL_MINUTES", "5")))
+BATTERY_GUARD_ENABLED = os.environ.get("BATTERY_GUARD_ENABLED", "true").strip().lower() in ("true", "1", "yes")
+BATTERY_MIN_SOC = int(os.environ.get("BATTERY_MIN_SOC", "25"))
+BATTERY_MIN_VOLTAGE = float(os.environ.get("BATTERY_MIN_VOLTAGE", "44.0"))
+BATTERY_GUARD_COOLDOWN_MIN = int(os.environ.get("BATTERY_GUARD_COOLDOWN_MIN", "60"))
+
+GRID_ALERT_ENABLED = os.environ.get("GRID_ALERT_ENABLED", "true").strip().lower() in ("true", "1", "yes")
+FAULT_ALERT_ENABLED = os.environ.get("FAULT_ALERT_ENABLED", "true").strip().lower() in ("true", "1", "yes")
+
 API_KEY = os.environ.get("API_KEY", "").strip()
 
 # --- Application State ---
@@ -63,6 +73,21 @@ latest_inverter_status = {
     "icon": "⚡",
     "checked_at": None
 }
+latest_telemetry = None
+latest_daily_energy = {"date": None, "kwh": 0.0, "source": "pending"}
+latest_warnings = {"count": 0, "warnings": [], "checked_at": None}
+
+# Smart Safety Guard & Alert State
+guard_state = {
+    "low_battery_streak": 0,
+    "last_battery_switch_ts": 0.0,
+    "last_battery_switch_at": None,
+    "last_grid_online": None,
+    "grid_outage_since": None,
+    "seen_warning_keys": set(),
+    "last_fault_mode_alerted": False,
+}
+
 activity_logs = deque(maxlen=60)
 state_lock = threading.Lock()
 
@@ -86,7 +111,6 @@ def _is_render_internal_healthcheck() -> bool:
     ua = (request.headers.get("User-Agent") or "").strip()
     if ua.lower().startswith("render/"):
         return True
-    # Render internal probes come directly without X-Forwarded-For / CF-Ray
     if not request.headers.get("X-Forwarded-For") and not request.headers.get("CF-Ray") and "uptimerobot" not in ua.lower():
         return True
     return False
@@ -122,8 +146,8 @@ def record_activity(action, trigger_type, result):
             message = result.get("reason", "Skipped by rule")
         elif is_success:
             status = "success"
-            message = f"HTTP {result.get('status_code', 200)} OK"
-            if result.get("parsed"):
+            message = result.get("summary") or f"HTTP {result.get('status_code', 200)} OK"
+            if result.get("parsed") and not result.get("summary"):
                 p = result["parsed"]
                 message += f" ({p.get('name', '')}: {p.get('description', '')})"
         else:
@@ -177,6 +201,187 @@ def update_inverter_status_from_result(action, result):
             }
 
 
+def _evaluate_safety_guards(telemetry: dict, warn_res: dict):
+    """
+    Evaluates:
+      1) Smart Battery-Aware Auto-Switch (protects battery when SOC <= min or Voltage <= min)
+      2) Grid Outage / Grid Restored LINE alerts
+      3) Inverter Warning / Fault Mode LINE alerts
+    """
+    now_ts = time.time()
+    now_local = datetime.now(TIMEZONE).strftime("%Y-%m-%d %H:%M:%S")
+
+    # --- 1. Grid Outage / Restore Detection ---
+    grid_online = telemetry.get("grid_online")
+    grid_v = telemetry.get("grid_voltage")
+    if GRID_ALERT_ENABLED and grid_online is not None:
+        with state_lock:
+            prev_grid = guard_state["last_grid_online"]
+            guard_state["last_grid_online"] = grid_online
+            outage_since = guard_state["grid_outage_since"]
+
+        if prev_grid is True and grid_online is False:
+            with state_lock:
+                guard_state["grid_outage_since"] = now_local
+            msg = (
+                f"🚨 Grid Outage Detected! ({now_local})\n"
+                f"----------------------\n"
+                f"• Grid Voltage: {grid_v}V\n"
+                f"• Battery: {telemetry.get('battery_soc')}% ({telemetry.get('battery_voltage')}V)\n"
+                f"• Load: {int(telemetry.get('load_power') or 0)}W\n"
+                f"• State: {telemetry.get('working_state')}"
+            )
+            logger.warning(msg)
+            inverter_control.send_line_message(msg)
+            record_activity("grid-alert", "monitor", {"success": False, "error": f"Grid outage detected ({grid_v}V)"})
+
+        elif prev_grid is False and grid_online is True:
+            with state_lock:
+                guard_state["grid_outage_since"] = None
+            msg = (
+                f"✅ Grid Power Restored ({now_local})\n"
+                f"----------------------\n"
+                f"• Grid Voltage: {grid_v}V ({telemetry.get('grid_frequency')}Hz)\n"
+                f"• Outage Since: {outage_since or 'Unknown'}\n"
+                f"• Battery: {telemetry.get('battery_soc')}% ({telemetry.get('battery_voltage')}V)"
+            )
+            logger.info(msg)
+            inverter_control.send_line_message(msg)
+            record_activity("grid-alert", "monitor", {"success": True, "summary": f"Grid restored ({grid_v}V)"})
+
+    # --- 2. Inverter Fault Mode & Warning Detection ---
+    if FAULT_ALERT_ENABLED:
+        working_state = str(telemetry.get("working_state") or "")
+        is_fault_mode = "fault" in working_state.lower() or "error" in working_state.lower()
+        with state_lock:
+            prev_fault_alerted = guard_state["last_fault_mode_alerted"]
+            guard_state["last_fault_mode_alerted"] = is_fault_mode
+
+        if is_fault_mode and not prev_fault_alerted:
+            msg = (
+                f"🚨 Inverter Fault State Detected! ({now_local})\n"
+                f"----------------------\n"
+                f"• Working State: {working_state}\n"
+                f"• Battery: {telemetry.get('battery_soc')}% ({telemetry.get('battery_voltage')}V)\n"
+                f"• Grid: {grid_v}V | Load: {int(telemetry.get('load_power') or 0)}W"
+            )
+            logger.error(msg)
+            inverter_control.send_line_message(msg)
+            record_activity("fault-alert", "monitor", {"success": False, "error": f"Inverter state: {working_state}"})
+
+        if warn_res and warn_res.get("success"):
+            new_warnings = []
+            with state_lock:
+                for w in warn_res.get("warnings") or []:
+                    w_key = f"{w.get('id')}:{w.get('code')}:{w.get('gts')}"
+                    if w_key not in guard_state["seen_warning_keys"]:
+                        guard_state["seen_warning_keys"].add(w_key)
+                        new_warnings.append(w)
+                # Keep set bounded
+                if len(guard_state["seen_warning_keys"]) > 200:
+                    guard_state["seen_warning_keys"] = set(list(guard_state["seen_warning_keys"])[-100:])
+
+            if new_warnings:
+                lines = [f"⚠️ Inverter Warning Alert ({now_local})", "----------------------"]
+                for w in new_warnings[:5]:
+                    lines.append(f"• [{w.get('code') or w.get('id')}] {w.get('desc')} ({w.get('gts')})")
+                inverter_control.send_line_message("\n".join(lines))
+                record_activity("warning-alert", "monitor", {"success": False, "error": f"{len(new_warnings)} new warning(s)"})
+
+    # --- 3. Smart Battery-Aware Early Switch (SBU -> Solar/Grid) ---
+    if not BATTERY_GUARD_ENABLED:
+        return
+
+    soc = telemetry.get("battery_soc")
+    volt = telemetry.get("battery_voltage")
+    prio = (telemetry.get("output_priority") or {}).get("name", "")
+    working = str(telemetry.get("working_state") or "").lower()
+    in_battery_sbu = (prio == "SBU") or ("battery" in working)
+
+    soc_low = (soc is not None and soc <= BATTERY_MIN_SOC)
+    volt_low = (volt is not None and volt > 10.0 and volt <= BATTERY_MIN_VOLTAGE)
+
+    if in_battery_sbu and (soc_low or volt_low):
+        with state_lock:
+            guard_state["low_battery_streak"] += 1
+            streak = guard_state["low_battery_streak"]
+            since_last_min = (now_ts - guard_state["last_battery_switch_ts"]) / 60.0
+
+        logger.warning(
+            f"Low battery detected in SBU/Battery mode: SOC={soc}% (min {BATTERY_MIN_SOC}%), "
+            f"V={volt}V (min {BATTERY_MIN_VOLTAGE}V) | streak={streak}/2"
+        )
+
+        # Require 2 consecutive low readings (debounce) + cooldown check
+        if streak >= 2 and since_last_min >= BATTERY_GUARD_COOLDOWN_MIN:
+            reason_parts = []
+            if soc_low:
+                reason_parts.append(f"SOC {soc}% ≤ {BATTERY_MIN_SOC}%")
+            if volt_low:
+                reason_parts.append(f"Voltage {volt}V ≤ {BATTERY_MIN_VOLTAGE}V")
+            reason_str = ", ".join(reason_parts)
+
+            note = (
+                f"🛡️ Smart Battery Guard Triggered ({now_local})\n"
+                f"• Reason: {reason_str}\n"
+                f"• Current Battery: {soc}% ({volt}V)\n"
+                f"• Load: {int(telemetry.get('load_power') or 0)}W | Grid: {grid_v}V\n"
+                f"• Action: Auto-switched early from SBU → SOLAR/Grid"
+            )
+            res = inverter_control.call_api("set-solar", exit_on_failure=False, force=True, extra_line_note=note)
+            record_activity("set-solar", "battery-guard", res)
+            update_inverter_status_from_result("set-solar", res)
+            with state_lock:
+                guard_state["last_battery_switch_ts"] = now_ts
+                guard_state["last_battery_switch_at"] = now_local
+                guard_state["low_battery_streak"] = 0
+    else:
+        with state_lock:
+            guard_state["low_battery_streak"] = 0
+
+
+def refresh_telemetry_and_monitor(run_guards: bool = True) -> dict:
+    """Polls cloud telemetry, daily kWh, and warnings, then runs safety guards."""
+    global latest_telemetry, latest_daily_energy, latest_warnings
+
+    if inverter_control.get_auth_mode() not in ("dynamic_login", "token_secret"):
+        return {"success": False, "error": "Dynamic auth required for live telemetry"}
+
+    t_res = inverter_control.fetch_live_telemetry(TIMEZONE_NAME)
+    w_res = inverter_control.fetch_device_warnings()
+    e_res = inverter_control.fetch_daily_solar_kwh(tz_name=TIMEZONE_NAME)
+
+    now_local = datetime.now(TIMEZONE).strftime("%Y-%m-%d %H:%M:%S")
+
+    if t_res.get("success"):
+        with state_lock:
+            latest_telemetry = t_res
+        if t_res.get("output_priority"):
+            update_inverter_status_from_result("read-status", {"success": True, "parsed": t_res["output_priority"]})
+
+    if e_res.get("success"):
+        with state_lock:
+            latest_daily_energy = e_res
+
+    if w_res.get("success"):
+        with state_lock:
+            latest_warnings = {
+                "count": w_res.get("count", 0),
+                "warnings": w_res.get("warnings", []),
+                "checked_at": now_local,
+            }
+
+    if run_guards and t_res.get("success"):
+        _evaluate_safety_guards(t_res, w_res)
+
+    return {
+        "success": t_res.get("success", False),
+        "telemetry": latest_telemetry,
+        "daily_energy": latest_daily_energy,
+        "warnings": latest_warnings,
+    }
+
+
 # --- Scheduled Task Callbacks ---
 def scheduled_solar_task():
     logger.info("Executing scheduled SOLAR task (Normal schedule)")
@@ -197,8 +402,19 @@ def scheduled_solar_billing_task():
 
 
 def scheduled_sbu_task():
-    logger.info("Executing scheduled SBU task")
-    result = inverter_control.call_api('set-sbu', exit_on_failure=False, force=False)
+    logger.info("Executing scheduled SBU task with Daily Solar Summary")
+    summary_note = None
+    try:
+        if inverter_control.get_auth_mode() in ("dynamic_login", "token_secret"):
+            refreshed = refresh_telemetry_and_monitor(run_guards=False)
+            summary_note = inverter_control.build_daily_summary_note(
+                telemetry=refreshed.get("telemetry"),
+                energy=refreshed.get("daily_energy")
+            )
+    except Exception as e:
+        logger.warning(f"Could not build daily solar summary before SBU switch: {e}")
+
+    result = inverter_control.call_api('set-sbu', exit_on_failure=False, force=False, extra_line_note=summary_note)
     record_activity('set-sbu', 'scheduled', result)
     update_inverter_status_from_result('set-sbu', result)
 
@@ -208,6 +424,11 @@ def scheduled_status_task():
     result = inverter_control.call_api('read-status', exit_on_failure=False, force=False)
     record_activity('read-status', 'scheduled', result)
     update_inverter_status_from_result('read-status', result)
+
+
+def scheduled_telemetry_task():
+    logger.info("Polling live telemetry & running safety guards...")
+    refresh_telemetry_and_monitor(run_guards=True)
 
 
 # --- Scheduler Initialization ---
@@ -243,7 +464,7 @@ scheduler.add_job(
     hour=SBU_HOURS,
     minute=SBU_MINUTES,
     id='job_set_sbu',
-    name='SBU Priority Switch'
+    name='SBU Priority Switch + Daily Summary'
 )
 
 scheduler.add_job(
@@ -255,6 +476,14 @@ scheduler.add_job(
     name='Output Status Query'
 )
 
+scheduler.add_job(
+    scheduled_telemetry_task,
+    'interval',
+    minutes=TELEMETRY_POLL_MINUTES,
+    id='job_telemetry_monitor',
+    name=f'Live Telemetry & Safety Guard (every {TELEMETRY_POLL_MINUTES}m)'
+)
+
 if not scheduler.running:
     scheduler.start()
     logger.info(f"APScheduler started in timezone: {TIMEZONE_NAME} | Auth mode: {inverter_control.get_auth_mode()}")
@@ -262,16 +491,25 @@ if not scheduler.running:
         logger.info(f" - Configured Job '{j.id}': {j.name} (Next run: {j.next_run_time})")
 
 
-# Run initial status check in background after 3s
-def initial_status_check():
+# Run initial status + telemetry fetch in background after 3s
+def initial_startup_sync():
     time.sleep(3)
-    logger.info("Running startup initial inverter status check...")
-    res = inverter_control.call_api('read-status', exit_on_failure=False, force=True)
-    record_activity('read-status', 'startup', res)
-    update_inverter_status_from_result('read-status', res)
+    logger.info("Running startup initial telemetry & status sync...")
+    if inverter_control.get_auth_mode() in ("dynamic_login", "token_secret"):
+        res = refresh_telemetry_and_monitor(run_guards=False)
+        # Seed grid online baseline without alerting on cold boot
+        if res.get("telemetry") and res["telemetry"].get("success"):
+            with state_lock:
+                guard_state["last_grid_online"] = res["telemetry"].get("grid_online")
+                for w in (res.get("warnings") or {}).get("warnings") or []:
+                    guard_state["seen_warning_keys"].add(f"{w.get('id')}:{w.get('code')}:{w.get('gts')}")
+    else:
+        res = inverter_control.call_api('read-status', exit_on_failure=False, force=True)
+        record_activity('read-status', 'startup', res)
+        update_inverter_status_from_result('read-status', res)
 
 
-threading.Thread(target=initial_status_check, daemon=True).start()
+threading.Thread(target=initial_startup_sync, daemon=True).start()
 
 
 # --- Helper Functions for Endpoints ---
@@ -333,6 +571,22 @@ def get_next_solar_run():
     }
 
 
+def get_guard_config_summary():
+    with state_lock:
+        return {
+            "telemetry_poll_minutes": TELEMETRY_POLL_MINUTES,
+            "battery_guard_enabled": BATTERY_GUARD_ENABLED,
+            "battery_min_soc": BATTERY_MIN_SOC,
+            "battery_min_voltage": BATTERY_MIN_VOLTAGE,
+            "battery_guard_cooldown_min": BATTERY_GUARD_COOLDOWN_MIN,
+            "low_battery_streak": guard_state["low_battery_streak"],
+            "last_battery_switch_at": guard_state["last_battery_switch_at"],
+            "grid_alert_enabled": GRID_ALERT_ENABLED,
+            "fault_alert_enabled": FAULT_ALERT_ENABLED,
+            "grid_outage_since": guard_state["grid_outage_since"],
+        }
+
+
 # --- Routes ---
 
 @app.route('/ping')
@@ -386,7 +640,7 @@ def health():
 
 @app.route('/api/status')
 def api_status():
-    """Returns complete JSON status of the service, auth, and scheduler."""
+    """Returns complete JSON status of the service, telemetry, auth, guards, and scheduler."""
     is_skip, current_day = inverter_control.is_billing_skip_day(TIMEZONE_NAME)
     now_local = datetime.now(TIMEZONE).strftime("%Y-%m-%d %H:%M:%S %Z")
     now_utc = datetime.now(pytz.UTC).strftime("%Y-%m-%d %H:%M:%S UTC")
@@ -405,6 +659,10 @@ def api_status():
         "internal_health_checks": internal_health_counter,
         "auth": inverter_control.get_auth_status(),
         "inverter_mode": latest_inverter_status,
+        "telemetry": latest_telemetry,
+        "daily_energy": latest_daily_energy,
+        "warnings": latest_warnings,
+        "safety_guards": get_guard_config_summary(),
         "billing_gate": {
             "current_day": current_day,
             "skip_days": inverter_control.get_billing_skip_days(),
@@ -419,6 +677,41 @@ def api_status():
         "scheduler_running": scheduler.running,
         "recent_activities": list(activity_logs)
     })
+
+
+@app.route('/api/telemetry')
+def api_telemetry():
+    """Returns live inverter telemetry, daily solar kWh, and warnings. Pass ?refresh=true for fresh fetch."""
+    do_refresh = request.args.get("refresh", "false").lower() in ("true", "1", "yes")
+    if do_refresh or latest_telemetry is None:
+        return jsonify(refresh_telemetry_and_monitor(run_guards=False))
+    return jsonify({
+        "success": True,
+        "telemetry": latest_telemetry,
+        "daily_energy": latest_daily_energy,
+        "warnings": latest_warnings,
+        "safety_guards": get_guard_config_summary(),
+    })
+
+
+@app.route('/api/warnings')
+def api_warnings():
+    """Queries live inverter warnings/faults."""
+    return jsonify(inverter_control.fetch_device_warnings())
+
+
+@app.route('/api/controls')
+def api_controls():
+    """Read-only list of all controllable parameters exposed by this inverter (queryDeviceCtrlField)."""
+    return jsonify(inverter_control.fetch_ctrl_fields())
+
+
+@app.route('/api/discover')
+def api_discover():
+    """Read-only full diagnostic probe for this inverter."""
+    if not check_api_key():
+        return jsonify({"success": False, "error": "Unauthorized: Invalid or missing API key"}), 401
+    return jsonify(inverter_control.discover_device_capabilities())
 
 
 @app.route('/api/auth-test', methods=['GET', 'POST'])
@@ -484,14 +777,6 @@ def api_logs():
     return jsonify(list(activity_logs))
 
 
-@app.route('/api/discover')
-def api_discover():
-    """Read-only endpoint to inspect live sensors, control fields, plants, and warnings for this inverter."""
-    if not check_api_key():
-        return jsonify({"success": False, "error": "Unauthorized: Invalid or missing API key"}), 401
-    return jsonify(inverter_control.discover_device_capabilities())
-
-
 # --- Web Dashboard Template ---
 DASHBOARD_HTML = """
 <!DOCTYPE html>
@@ -517,10 +802,10 @@ DASHBOARD_HTML = """
         }
         * { box-sizing: border-box; margin: 0; padding: 0; font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif; }
         body { background-color: var(--bg); color: var(--text-primary); min-height: 100vh; padding: 24px 16px; }
-        .container { max-width: 1040px; margin: 0 auto; }
+        .container { max-width: 1120px; margin: 0 auto; }
 
         /* Header */
-        header { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 16px; margin-bottom: 20px; padding-bottom: 18px; border-bottom: 1px solid var(--border); }
+        header { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 16px; margin-bottom: 18px; padding-bottom: 16px; border-bottom: 1px solid var(--border); }
         .brand { display: flex; align-items: center; gap: 12px; }
         .logo { font-size: 32px; background: linear-gradient(135deg, #fbbf24, #f59e0b); -webkit-background-clip: text; -webkit-text-fill-color: transparent; }
         h1 { font-size: 24px; font-weight: 700; }
@@ -530,29 +815,38 @@ DASHBOARD_HTML = """
         .badge-alive { background: rgba(16, 185, 129, 0.15); color: #34d399; border: 1px solid rgba(16, 185, 129, 0.3); }
         .badge-render { background: rgba(59, 130, 246, 0.15); color: #60a5fa; border: 1px solid rgba(59, 130, 246, 0.3); }
         .badge-warn { background: rgba(245, 158, 11, 0.15); color: #fbbf24; border: 1px solid rgba(245, 158, 11, 0.35); }
+        .badge-danger { background: rgba(239, 68, 68, 0.15); color: #f87171; border: 1px solid rgba(239, 68, 68, 0.35); }
         .pulse-dot { width: 8px; height: 8px; border-radius: 50%; background-color: #10b981; box-shadow: 0 0 10px #10b981; animation: pulse 2s infinite; }
         @keyframes pulse { 0% { opacity: 1; transform: scale(1); } 50% { opacity: 0.4; transform: scale(0.85); } 100% { opacity: 1; transform: scale(1); } }
 
         /* Banners */
         .ping-banner { background: rgba(30, 41, 59, 0.6); border: 1px solid var(--border); border-radius: 12px; padding: 12px 18px; margin-bottom: 16px; display: flex; justify-content: space-between; align-items: center; font-size: 13px; color: var(--text-secondary); flex-wrap: wrap; gap: 10px; }
         .ping-banner strong { color: var(--text-primary); }
-        .warn-banner { background: rgba(245, 158, 11, 0.12); border: 1px solid rgba(245, 158, 11, 0.4); border-radius: 12px; padding: 12px 18px; margin-bottom: 18px; font-size: 13px; color: #fde68a; line-height: 1.5; }
+        .warn-banner { background: rgba(245, 158, 11, 0.12); border: 1px solid rgba(245, 158, 11, 0.4); border-radius: 12px; padding: 12px 18px; margin-bottom: 16px; font-size: 13px; color: #fde68a; line-height: 1.5; }
         .warn-banner code { background: rgba(15, 23, 42, 0.7); padding: 2px 6px; border-radius: 4px; color: #fff; }
 
+        /* Section Titles */
+        .section-head { display: flex; justify-content: space-between; align-items: center; margin: 6px 0 12px; }
+        .section-head h2 { font-size: 15px; text-transform: uppercase; letter-spacing: 0.06em; color: var(--text-secondary); font-weight: 700; }
+
         /* Grid Layout */
-        .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(230px, 1fr)); gap: 16px; margin-bottom: 24px; }
-        .card { background: var(--surface); border: 1px solid var(--border); border-radius: 16px; padding: 20px; box-shadow: 0 4px 20px var(--card-glow); transition: transform 0.2s, border-color 0.2s; }
+        .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: 14px; margin-bottom: 22px; }
+        .card { background: var(--surface); border: 1px solid var(--border); border-radius: 16px; padding: 18px; box-shadow: 0 4px 20px var(--card-glow); transition: transform 0.2s, border-color 0.2s; }
         .card:hover { transform: translateY(-2px); border-color: rgba(96, 165, 250, 0.4); }
-        .card-title { font-size: 12px; text-transform: uppercase; letter-spacing: 0.05em; color: var(--text-secondary); margin-bottom: 8px; display: flex; align-items: center; justify-content: space-between; gap: 6px; }
-        .card-value { font-size: 20px; font-weight: 700; color: var(--text-primary); margin-bottom: 4px; display: flex; align-items: center; gap: 8px; }
-        .card-sub { font-size: 13px; color: var(--text-secondary); }
+        .card-title { font-size: 11px; text-transform: uppercase; letter-spacing: 0.05em; color: var(--text-secondary); margin-bottom: 8px; display: flex; align-items: center; justify-content: space-between; gap: 6px; }
+        .card-value { font-size: 21px; font-weight: 700; color: var(--text-primary); margin-bottom: 4px; display: flex; align-items: center; gap: 8px; }
+        .card-sub { font-size: 12px; color: var(--text-secondary); line-height: 1.4; }
+
+        /* Battery Progress Bar */
+        .soc-bar-bg { width: 100%; height: 8px; background: rgba(148, 163, 184, 0.18); border-radius: 999px; overflow: hidden; margin: 8px 0 6px; }
+        .soc-bar-fill { height: 100%; border-radius: 999px; transition: width 0.4s ease; }
 
         /* Action Controls */
-        .controls-card { background: var(--surface); border: 1px solid var(--border); border-radius: 16px; padding: 22px; margin-bottom: 24px; }
-        .controls-header { display: flex; justify-content: space-between; align-items: center; margin-bottom: 16px; flex-wrap: wrap; gap: 12px; }
-        .controls-header h2 { font-size: 18px; font-weight: 600; }
-        .btn-group { display: flex; flex-wrap: wrap; gap: 12px; }
-        .btn { display: inline-flex; align-items: center; justify-content: center; gap: 8px; padding: 12px 20px; border-radius: 10px; font-size: 14px; font-weight: 600; border: none; cursor: pointer; transition: all 0.2s; text-decoration: none; }
+        .controls-card { background: var(--surface); border: 1px solid var(--border); border-radius: 16px; padding: 20px; margin-bottom: 22px; }
+        .controls-header { display: flex; justify-content: space-between; align-items: center; margin-bottom: 14px; flex-wrap: wrap; gap: 12px; }
+        .controls-header h2 { font-size: 17px; font-weight: 600; }
+        .btn-group { display: flex; flex-wrap: wrap; gap: 10px; }
+        .btn { display: inline-flex; align-items: center; justify-content: center; gap: 8px; padding: 11px 16px; border-radius: 10px; font-size: 13px; font-weight: 600; border: none; cursor: pointer; transition: all 0.2s; text-decoration: none; }
         .btn-solar { background: linear-gradient(135deg, #f59e0b, #d97706); color: #fff; }
         .btn-solar:hover { filter: brightness(1.15); box-shadow: 0 0 15px rgba(245, 158, 11, 0.4); }
         .btn-sbu { background: linear-gradient(135deg, #10b981, #059669); color: #fff; }
@@ -565,28 +859,29 @@ DASHBOARD_HTML = """
         .force-checkbox-wrap input { width: 16px; height: 16px; accent-color: var(--solar); cursor: pointer; }
 
         /* Feedback Toast */
-        #feedback-toast { display: none; padding: 12px 18px; border-radius: 10px; margin-top: 16px; font-size: 13px; font-weight: 500; animation: fadeIn 0.3s; word-break: break-word; }
+        #feedback-toast { display: none; padding: 12px 18px; border-radius: 10px; margin-top: 14px; font-size: 13px; font-weight: 500; animation: fadeIn 0.3s; word-break: break-word; }
         .toast-success { background: rgba(16, 185, 129, 0.15); border: 1px solid rgba(16, 185, 129, 0.4); color: #34d399; }
         .toast-failure { background: rgba(239, 68, 68, 0.15); border: 1px solid rgba(239, 68, 68, 0.4); color: #f87171; }
         .toast-skipped { background: rgba(245, 158, 11, 0.15); border: 1px solid rgba(245, 158, 11, 0.4); color: #fbbf24; }
         @keyframes fadeIn { from { opacity: 0; transform: translateY(-4px); } to { opacity: 1; transform: translateY(0); } }
 
-        /* Activity Table */
-        .logs-card { background: var(--surface); border: 1px solid var(--border); border-radius: 16px; padding: 22px; }
-        .logs-header { display: flex; justify-content: space-between; align-items: center; margin-bottom: 16px; }
-        .logs-header h2 { font-size: 18px; font-weight: 600; }
+        /* Tables (Controls Explorer & Logs) */
+        .logs-card { background: var(--surface); border: 1px solid var(--border); border-radius: 16px; padding: 20px; margin-bottom: 22px; }
+        .logs-header { display: flex; justify-content: space-between; align-items: center; margin-bottom: 14px; flex-wrap: wrap; gap: 10px; }
+        .logs-header h2 { font-size: 17px; font-weight: 600; }
         .table-wrap { overflow-x: auto; }
         table { width: 100%; border-collapse: collapse; text-align: left; font-size: 13px; }
-        th { padding: 12px 14px; background: rgba(15, 23, 42, 0.6); color: var(--text-secondary); font-weight: 600; border-bottom: 1px solid var(--border); }
-        td { padding: 12px 14px; border-bottom: 1px solid rgba(35, 49, 82, 0.4); color: var(--text-primary); }
+        th { padding: 10px 12px; background: rgba(15, 23, 42, 0.6); color: var(--text-secondary); font-weight: 600; border-bottom: 1px solid var(--border); }
+        td { padding: 10px 12px; border-bottom: 1px solid rgba(35, 49, 82, 0.4); color: var(--text-primary); }
         tr:hover td { background-color: var(--surface-hover); }
         .badge-status { padding: 3px 8px; border-radius: 6px; font-size: 11px; font-weight: 600; text-transform: uppercase; }
         .status-success { background: rgba(16, 185, 129, 0.2); color: #34d399; }
         .status-failure { background: rgba(239, 68, 68, 0.2); color: #f87171; }
         .status-skipped { background: rgba(245, 158, 11, 0.2); color: #fbbf24; }
         .tag-trigger { padding: 2px 6px; border-radius: 4px; font-size: 11px; background: rgba(148, 163, 184, 0.15); color: #94a3b8; }
+        code.field-id { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12px; color: #93c5fd; }
 
-        footer { margin-top: 32px; text-align: center; font-size: 12px; color: var(--text-secondary); }
+        footer { margin-top: 24px; text-align: center; font-size: 12px; color: var(--text-secondary); }
     </style>
 </head>
 <body>
@@ -597,7 +892,7 @@ DASHBOARD_HTML = """
                 <div class="logo">⚡</div>
                 <div>
                     <h1>Inverter Automator</h1>
-                    <div class="subtitle">Autonomous Solar Inverter Controller • Render 24/7 Engine</div>
+                    <div class="subtitle">Autonomous SmartESS / ShineMonitor Controller • Render 24/7 Engine</div>
                 </div>
             </div>
             <div class="header-badges">
@@ -614,7 +909,7 @@ DASHBOARD_HTML = """
             <div>
                 <strong>📡 External Keep-Alive (/ping):</strong>
                 <span>{{ external_ping_counter }} external pings</span> •
-                <span>Last: {{ last_external_ping or 'None since boot (Configure UptimeRobot / cron-job.org to ping /ping every 5–10m)' }}</span>
+                <span>Last: {{ last_external_ping or 'Waiting for UptimeRobot / cron-job.org (/ping every 5–10m)' }}</span>
                 {% if last_external_source %}<span>({{ last_external_source }})</span>{% endif %}
             </div>
             <div>Timezone: <strong>{{ timezone_name }}</strong></div>
@@ -622,12 +917,109 @@ DASHBOARD_HTML = """
 
         {% if not auth_status.is_dynamic %}
         <div class="warn-banner">
-            <strong>⚠️ Legacy Static Signature Active:</strong> ShineMonitor may return <code>ERR_SIGN</code> with static tokens.
-            To fix permanently, set <code>SHINEMONITOR_USERNAME</code> and <code>SHINEMONITOR_PASSWORD</code> in your Render Environment Variables so the service auto-signs every request with fresh SHA-1 signatures.
+            <strong>⚠️ Legacy Static Signature Active:</strong> Set <code>SHINEMONITOR_USERNAME</code> and <code>SHINEMONITOR_PASSWORD</code> in Render Environment to enable Live Telemetry, Smart Battery Guard, Grid/Fault Alerts, and zero-<code>ERR_SIGN</code> dynamic SHA-1 auth.
         </div>
         {% endif %}
 
-        <!-- Metric Cards Grid -->
+        <!-- Live Telemetry Section -->
+        <div class="section-head">
+            <h2>📡 Live Inverter Telemetry</h2>
+            <span style="font-size: 12px; color: var(--text-secondary);">
+                Updated: {{ telemetry.timestamp if telemetry else 'Pending initial poll...' }} (auto-polls every {{ guards.telemetry_poll_minutes }}m)
+            </span>
+        </div>
+
+        <div class="grid">
+            <!-- Battery Card -->
+            <div class="card">
+                <div class="card-title">
+                    <span>🔋 Battery</span>
+                    <span>{{ telemetry.battery_status if telemetry else '—' }}</span>
+                </div>
+                {% set soc = telemetry.battery_soc if (telemetry and telemetry.battery_soc is not none) else None %}
+                <div class="card-value" style="color: {{ '#ef4444' if (soc is not none and soc <= guards.battery_min_soc) else ('#f59e0b' if (soc is not none and soc <= 45) else '#10b981') }};">
+                    {{ (soc|string + '%') if soc is not none else '—' }}
+                    <span style="font-size: 14px; color: var(--text-secondary); font-weight: 600;">
+                        {{ ('%.1fV' % telemetry.battery_voltage) if (telemetry and telemetry.battery_voltage is not none) else '' }}
+                    </span>
+                </div>
+                <div class="soc-bar-bg">
+                    <div class="soc-bar-fill" style="width: {{ soc if soc is not none else 0 }}%; background: {{ '#ef4444' if (soc is not none and soc <= guards.battery_min_soc) else ('#f59e0b' if (soc is not none and soc <= 45) else '#10b981') }};"></div>
+                </div>
+                <div class="card-sub">
+                    Chg: {{ telemetry.battery_charge_current if telemetry else '0' }}A • Dischg: {{ telemetry.battery_discharge_current if telemetry else '0' }}A
+                </div>
+            </div>
+
+            <!-- PV Solar Card -->
+            <div class="card">
+                <div class="card-title">
+                    <span>☀️ Solar PV</span>
+                    <span>Today: {{ '%.2f' % (daily_energy.kwh or 0.0) }} kWh</span>
+                </div>
+                <div class="card-value" style="color: var(--solar);">
+                    {{ ('%d W' % (telemetry.pv_power or 0)) if telemetry else '—' }}
+                </div>
+                <div class="card-sub">
+                    PV Voltage: {{ ('%.1fV' % (telemetry.pv_voltage or 0)) if telemetry else '—' }} • {{ telemetry.pv_status if telemetry else '—' }}
+                </div>
+            </div>
+
+            <!-- Home Load Card -->
+            <div class="card">
+                <div class="card-title">
+                    <span>🏠 Home Load</span>
+                    <span>{{ (telemetry.load_percent|string + '% Load') if (telemetry and telemetry.load_percent is not none) else '—' }}</span>
+                </div>
+                <div class="card-value" style="color: #60a5fa;">
+                    {{ ('%d W' % (telemetry.load_power or 0)) if telemetry else '—' }}
+                </div>
+                <div class="card-sub">
+                    Apparent: {{ ('%d VA' % (telemetry.load_apparent_power or 0)) if (telemetry and telemetry.load_apparent_power is not none) else '—' }} • Out: {{ ('%.1fV' % telemetry.output_voltage) if (telemetry and telemetry.output_voltage is not none) else '—' }}
+                </div>
+            </div>
+
+            <!-- Grid Card -->
+            <div class="card">
+                <div class="card-title">
+                    <span>🔌 Grid / Utility</span>
+                    {% if telemetry %}
+                        <span style="color: {{ '#34d399' if telemetry.grid_online else '#f87171' }}; font-weight: 700;">
+                            {{ '● ONLINE' if telemetry.grid_online else '● OUTAGE' }}
+                        </span>
+                    {% else %}
+                        <span>—</span>
+                    {% endif %}
+                </div>
+                <div class="card-value">
+                    {{ ('%.1f V' % telemetry.grid_voltage) if (telemetry and telemetry.grid_voltage is not none) else '—' }}
+                </div>
+                <div class="card-sub">
+                    Freq: {{ ('%.1f Hz' % telemetry.grid_frequency) if (telemetry and telemetry.grid_frequency is not none) else '—' }} • State: {{ telemetry.working_state if telemetry else '—' }}
+                </div>
+            </div>
+
+            <!-- Safety Guards & Faults Card -->
+            <div class="card">
+                <div class="card-title">
+                    <span>🛡️ Safety Guards</span>
+                    <span>{{ warnings.count }} Faults</span>
+                </div>
+                <div class="card-value" style="font-size: 16px; color: {{ '#f87171' if warnings.count > 0 else '#34d399' }};">
+                    {{ '⚠️ Active Warning' if warnings.count > 0 else '✅ All Healthy' }}
+                </div>
+                <div class="card-sub">
+                    Batt Guard: {{ 'ON' if guards.battery_guard_enabled else 'OFF' }} (≤{{ guards.battery_min_soc }}% / ≤{{ guards.battery_min_voltage }}V)<br>
+                    Grid & Fault Alerts: {{ 'ON' if (guards.grid_alert_enabled or guards.fault_alert_enabled) else 'OFF' }}
+                </div>
+            </div>
+        </div>
+
+        <!-- Schedule & Mode Cards -->
+        <div class="section-head">
+            <h2>⏰ Automation Schedule & Mode</h2>
+        </div>
+
         <div class="grid">
             <!-- Inverter Status -->
             <div class="card">
@@ -639,7 +1031,7 @@ DASHBOARD_HTML = """
                     {{ inverter_mode.mode }}
                 </div>
                 <div class="card-sub">
-                    {{ inverter_mode.description }} • <span style="font-size:11px;">Checked: {{ inverter_mode.checked_at or 'Pending' }}</span>
+                    {{ inverter_mode.description }} • Checked: {{ inverter_mode.checked_at or 'Pending' }}
                 </div>
             </div>
 
@@ -649,7 +1041,7 @@ DASHBOARD_HTML = """
                     <span>☀️ Next Solar Switch</span>
                     <span>{{ next_solar_schedule_label }}</span>
                 </div>
-                <div class="card-value" style="color: var(--solar);">
+                <div class="card-value" style="color: var(--solar); font-size: 18px;">
                     {{ next_solar.next_run }}
                 </div>
                 <div class="card-sub">
@@ -660,14 +1052,14 @@ DASHBOARD_HTML = """
             <!-- Next SBU Run -->
             <div class="card">
                 <div class="card-title">
-                    <span>🔋 Next SBU Switch</span>
+                    <span>🔋 Next SBU + Summary</span>
                     <span>{{ sbu_schedule_label }}</span>
                 </div>
-                <div class="card-value" style="color: var(--sbu);">
+                <div class="card-value" style="color: var(--sbu); font-size: 18px;">
                     {{ next_runs.get('job_set_sbu', {}).get('next_run', 'Paused') }}
                 </div>
                 <div class="card-sub">
-                    {{ next_runs.get('job_set_sbu', {}).get('time_until', '') }}
+                    {{ next_runs.get('job_set_sbu', {}).get('time_until', '') }} • Includes Daily kWh to LINE
                 </div>
             </div>
 
@@ -677,7 +1069,7 @@ DASHBOARD_HTML = """
                     <span>📅 Billing Period (Days {{ skip_days_str }})</span>
                     <span>Day {{ billing_day }}</span>
                 </div>
-                <div class="card-value" style="font-size: 18px;">
+                <div class="card-value" style="font-size: 17px;">
                     {% if billing_skip_active %}
                         <span style="color: var(--solar);">⏰ Late Solar ({{ solar_billing_short }})</span>
                     {% else %}
@@ -712,16 +1104,47 @@ DASHBOARD_HTML = """
                     🔋 Switch to SBU (val=2)
                 </button>
                 <button class="btn btn-status action-btn" onclick="triggerAction('read-status')">
-                    📊 Query Inverter Status
+                    📊 Query Priority
+                </button>
+                <button class="btn btn-status action-btn" onclick="refreshTelemetry()">
+                    📡 Refresh Telemetry
                 </button>
                 {% if auth_status.mode == 'dynamic_login' %}
                 <button class="btn btn-status action-btn" onclick="testAuth()">
-                    🔐 Refresh Auth Session
+                    🔐 Refresh Auth
+                </button>
+                {% endif %}
+                {% if auth_status.is_dynamic %}
+                <button class="btn btn-status action-btn" onclick="loadControlsExplorer()">
+                    🔧 Inspect Inverter Controls
                 </button>
                 {% endif %}
             </div>
 
             <div id="feedback-toast"></div>
+        </div>
+
+        <!-- Expandable Inverter Control Explorer -->
+        <div class="logs-card" id="controls-explorer-card" style="display: none;">
+            <div class="logs-header">
+                <h2>🔧 Supported Inverter Controls (<span id="ctrl-meta">devcode=2477</span>)</h2>
+                <button class="btn btn-status" style="padding: 6px 12px; font-size: 12px;" onclick="document.getElementById('controls-explorer-card').style.display='none'">
+                    ✕ Hide
+                </button>
+            </div>
+            <div class="table-wrap">
+                <table>
+                    <thead>
+                        <tr>
+                            <th>#</th>
+                            <th>Field ID</th>
+                            <th>Setting Name</th>
+                            <th>Allowed Options / Format</th>
+                        </tr>
+                    </thead>
+                    <tbody id="controls-tbody"></tbody>
+                </table>
+            </div>
         </div>
 
         <!-- Activity History -->
@@ -768,7 +1191,7 @@ DASHBOARD_HTML = """
 
         <!-- Footer -->
         <footer>
-            Inverter Automator • Keep-Alive Endpoint: /ping • Powered by Render Web Service
+            Inverter Automator • Keep-Alive: /ping • Telemetry: /api/telemetry • Controls: /api/controls • Powered by Render
         </footer>
     </div>
 
@@ -803,9 +1226,27 @@ DASHBOARD_HTML = """
                     showToast('toast-failure', '❌ Failed: ' + (data.error || JSON.stringify(data.data || 'Unknown error')));
                 }
 
-                setTimeout(() => {
-                    window.location.reload();
-                }, 2200);
+                setTimeout(() => { window.location.reload(); }, 1800);
+            } catch (err) {
+                showToast('toast-failure', '❌ Network error: ' + err.message);
+                setButtonsDisabled(false);
+            }
+        }
+
+        async function refreshTelemetry() {
+            setButtonsDisabled(true);
+            showToast('toast-skipped', '📡 Fetching live telemetry, daily kWh, and warnings...');
+
+            try {
+                const response = await fetch('/api/telemetry?refresh=true');
+                const data = await response.json();
+                if (data.success) {
+                    showToast('toast-success', '✅ Live telemetry refreshed!');
+                    setTimeout(() => { window.location.reload(); }, 900);
+                } else {
+                    showToast('toast-failure', '❌ Telemetry error: ' + (data.error || 'Unknown error'));
+                    setButtonsDisabled(false);
+                }
             } catch (err) {
                 showToast('toast-failure', '❌ Network error: ' + err.message);
                 setButtonsDisabled(false);
@@ -824,6 +1265,42 @@ DASHBOARD_HTML = """
                 } else {
                     showToast('toast-failure', '❌ Auth Failed: ' + (data.error || data.message || 'Unknown error'));
                 }
+            } catch (err) {
+                showToast('toast-failure', '❌ Network error: ' + err.message);
+            } finally {
+                setButtonsDisabled(false);
+            }
+        }
+
+        async function loadControlsExplorer() {
+            setButtonsDisabled(true);
+            showToast('toast-skipped', '🔧 Querying inverter controllable fields (queryDeviceCtrlField)...');
+
+            try {
+                const response = await fetch('/api/controls');
+                const data = await response.json();
+                if (!data.success) {
+                    showToast('toast-failure', '❌ Failed: ' + (data.error || 'Could not load control fields'));
+                    return;
+                }
+                const card = document.getElementById('controls-explorer-card');
+                const tbody = document.getElementById('controls-tbody');
+                document.getElementById('ctrl-meta').textContent = `devcode=${data.devcode} • ${data.count} settings`;
+                tbody.innerHTML = '';
+                data.fields.forEach((f, idx) => {
+                    const tr = document.createElement('tr');
+                    const td1 = document.createElement('td'); td1.textContent = idx + 1;
+                    const td2 = document.createElement('td');
+                    const code = document.createElement('code'); code.className = 'field-id'; code.textContent = f.id;
+                    td2.appendChild(code);
+                    const td3 = document.createElement('td'); td3.textContent = f.name;
+                    const td4 = document.createElement('td'); td4.textContent = f.options_summary;
+                    tr.append(td1, td2, td3, td4);
+                    tbody.appendChild(tr);
+                });
+                card.style.display = 'block';
+                card.scrollIntoView({ behavior: 'smooth', block: 'start' });
+                showToast('toast-success', `✅ Loaded ${data.count} controllable inverter fields!`);
             } catch (err) {
                 showToast('toast-failure', '❌ Network error: ' + err.message);
             } finally {
@@ -872,6 +1349,10 @@ def dashboard():
         sbu_schedule_label=sbu_label,
         auth_status=inverter_control.get_auth_status(),
         inverter_mode=latest_inverter_status,
+        telemetry=latest_telemetry,
+        daily_energy=latest_daily_energy,
+        warnings=latest_warnings,
+        guards=get_guard_config_summary(),
         next_runs=get_next_job_runs(),
         billing_day=current_day,
         billing_skip_active=is_skip,

@@ -31,6 +31,20 @@ services:
         value: "0"
       - key: BILLING_SKIP_DAYS
         value: "24,25,26"
+      - key: TELEMETRY_POLL_MINUTES
+        value: "5"
+      - key: BATTERY_GUARD_ENABLED
+        value: "true"
+      - key: BATTERY_MIN_SOC
+        value: "25"
+      - key: BATTERY_MIN_VOLTAGE
+        value: "44.0"
+      - key: BATTERY_GUARD_COOLDOWN_MIN
+        value: "60"
+      - key: GRID_ALERT_ENABLED
+        value: "true"
+      - key: FAULT_ALERT_ENABLED
+        value: "true"
       - key: SHINEMONITOR_COMPANY_KEY
         value: "bnrl_frRFjEz8Mkn"
       - key: SHINEMONITOR_BASE_URL

@@ -76,6 +76,20 @@ def _sha1_hex(text: str) -> str:
     return hashlib.sha1(text.encode("utf-8")).hexdigest()
 
 
+def _to_float(val, default=None):
+    if val is None:
+        return default
+    try:
+        return float(str(val).strip())
+    except Exception:
+        return default
+
+
+def _to_int(val, default=None):
+    f = _to_float(val, None)
+    return int(round(f)) if f is not None else default
+
+
 def get_base_url() -> str:
     url = _env("SHINEMONITOR_BASE_URL", DEFAULT_BASE_URL)
     return url if url.endswith("/") else url + "/"
@@ -90,29 +104,21 @@ def get_device_config() -> dict:
     }
 
 
+def _dev_params() -> str:
+    dev = get_device_config()
+    return f"&sn={dev['sn']}&pn={dev['pn']}&devcode={dev['devcode']}&devaddr={dev['devaddr']}"
+
+
 def get_action_tail(action: str) -> str:
     """Builds the canonical ShineMonitor action query tail (used both for SHA-1 signing and URL)."""
-    dev = get_device_config()
-    sn, pn, devcode, devaddr = dev["sn"], dev["pn"], dev["devcode"], dev["devaddr"]
+    dp = _dev_params()
 
     if action == "read-status":
-        return (
-            f"&action=queryDeviceCtrlValue&sn={sn}&pn={pn}"
-            f"&devcode={devcode}&devaddr={devaddr}"
-            f"&id=los_output_source_priority&i18n=en_US{CLIENT_SUFFIX}"
-        )
+        return f"&action=queryDeviceCtrlValue{dp}&id=los_output_source_priority&i18n=en_US{CLIENT_SUFFIX}"
     if action == "set-solar":
-        return (
-            f"&action=ctrlDevice&sn={sn}&pn={pn}"
-            f"&devcode={devcode}&devaddr={devaddr}"
-            f"&id=los_output_source_priority&val=1&i18n=en_US{CLIENT_SUFFIX}"
-        )
+        return f"&action=ctrlDevice{dp}&id=los_output_source_priority&val=1&i18n=en_US{CLIENT_SUFFIX}"
     if action == "set-sbu":
-        return (
-            f"&action=ctrlDevice&sn={sn}&pn={pn}"
-            f"&devcode={devcode}&devaddr={devaddr}"
-            f"&id=los_output_source_priority&val=2&i18n=en_US{CLIENT_SUFFIX}"
-        )
+        return f"&action=ctrlDevice{dp}&id=los_output_source_priority&val=2&i18n=en_US{CLIENT_SUFFIX}"
     raise ValueError(f"Unknown action '{action}'")
 
 
@@ -225,7 +231,6 @@ def authenticate_dynamic(force_refresh: bool = False) -> tuple:
                 if token and secret:
                     _cached_session["token"] = token
                     _cached_session["secret"] = secret
-                    # Cap cache lifetime to at most 12 hours to stay fresh
                     _cached_session["expires_at"] = time.time() + min(expire, 43200)
                     _cached_session["last_auth_at"] = datetime.now(pytz.UTC).strftime("%Y-%m-%d %H:%M:%S UTC")
                     _cached_session["last_auth_error"] = None
@@ -322,20 +327,10 @@ def is_billing_skip_day(tz_name=None) -> tuple:
     return (now.day in skip_days, now.day)
 
 
-def parse_priority_mode(data):
-    """Extracts human-readable priority mode from ShineMonitor JSON response (numeric or text)."""
-    if not isinstance(data, dict):
-        return None
-    dat = data.get("dat")
-    raw_val = None
-    if isinstance(dat, list) and len(dat) > 0 and isinstance(dat[0], dict):
-        raw_val = dat[0].get("val")
-    elif isinstance(dat, dict):
-        raw_val = dat.get("val")
-
+def parse_priority_value(raw_val):
+    """Maps a numeric or text priority value to a normalized dict."""
     if raw_val is None:
         return None
-
     val_str = str(raw_val).strip()
     val_lower = val_str.lower()
 
@@ -350,15 +345,45 @@ def parse_priority_mode(data):
     return None
 
 
-def send_line_debug(action_desc, status_code, response_data, is_success=True):
-    """Sends detailed debug / notification message to LINE."""
+def parse_priority_mode(data):
+    """Extracts human-readable priority mode from ShineMonitor JSON response (numeric or text)."""
+    if not isinstance(data, dict):
+        return None
+    dat = data.get("dat")
+    raw_val = None
+    if isinstance(dat, list) and len(dat) > 0 and isinstance(dat[0], dict):
+        raw_val = dat[0].get("val")
+    elif isinstance(dat, dict):
+        raw_val = dat.get("val")
+    return parse_priority_value(raw_val)
+
+
+def send_line_message(message: str) -> bool:
+    """Sends a text push notification to LINE Messaging API."""
     line_token = _env('LINE_CHANNEL_ACCESS_TOKEN')
     line_user_id = _env('LINE_USER_ID')
 
     if not line_token or not line_user_id:
         logger.warning("LINE credentials missing; skipping LINE notification.")
-        return
+        return False
 
+    url = "https://api.line.me/v2/bot/message/push"
+    headers = {"Content-Type": "application/json", "Authorization": f"Bearer {line_token}"}
+    payload = {"to": line_user_id, "messages": [{"type": "text", "text": message[:4900]}]}
+
+    try:
+        r = requests.post(url, headers=headers, json=payload, timeout=15)
+        if not r.ok:
+            logger.error(f"LINE API returned HTTP {r.status_code}: {r.text}")
+            return False
+        return True
+    except Exception as e:
+        logger.error(f"LINE Notification Failed: {e}")
+        return False
+
+
+def send_line_debug(action_desc, status_code, response_data, is_success=True, extra_note=None):
+    """Sends detailed debug / notification message to LINE with optional daily summary."""
     icon = "✅" if is_success else "❌"
 
     try:
@@ -366,26 +391,359 @@ def send_line_debug(action_desc, status_code, response_data, is_success=True):
     except Exception:
         formatted_json = str(response_data)
 
-    message = (
-        f"{icon} Inverter Task: {action_desc}\n"
-        f"----------------------\n"
-        f"HTTP Status: {status_code}\n"
-        f"Body:\n{formatted_json}"
-    )
+    parts = [f"{icon} Inverter Task: {action_desc}"]
+    if extra_note:
+        parts.append("----------------------")
+        parts.append(extra_note.strip())
+    parts.append("----------------------")
+    parts.append(f"HTTP Status: {status_code}")
+    parts.append(f"Body:\n{formatted_json}")
 
-    url = "https://api.line.me/v2/bot/message/push"
-    headers = {"Content-Type": "application/json", "Authorization": f"Bearer {line_token}"}
-    payload = {"to": line_user_id, "messages": [{"type": "text", "text": message}]}
+    send_line_message("\n".join(parts))
 
+
+def call_raw_action(api_action: str, extra_params: str = "", timeout: int = 25) -> dict:
+    """
+    Executes any read-only ShineMonitor/DessMonitor API action using dynamic SHA-1 signing.
+    Automatically re-authenticates once if an auth/sign error occurs.
+    """
+    mode = get_auth_mode()
+    if mode not in ("dynamic_login", "token_secret"):
+        return {
+            "success": False,
+            "error": "Dynamic auth (SHINEMONITOR_USERNAME & SHINEMONITOR_PASSWORD) is required for extended API queries."
+        }
+
+    base_url = get_base_url()
+    action_tail = f"&action={api_action}{extra_params}&i18n=en_US{CLIENT_SUFFIX}"
+    session = make_session()
+
+    for attempt in range(1, 3):
+        if mode == "dynamic_login":
+            token, secret, err = authenticate_dynamic(force_refresh=(attempt > 1))
+            if err:
+                return {"success": False, "error": err, "api_action": api_action}
+        else:
+            token = _env("INVERTER_TOKEN")
+            secret = _env("INVERTER_SECRET")
+
+        salt = str(int(time.time() * 1000))
+        sign = _sha1_hex(salt + secret + token + action_tail)
+        url = f"{base_url}?sign={sign}&salt={salt}&token={token}{action_tail}"
+
+        try:
+            resp = session.get(url, timeout=timeout)
+            try:
+                data = resp.json()
+            except Exception:
+                data = {"raw_text": resp.text}
+
+            if resp.ok and data.get("err") == 0:
+                return {"success": True, "api_action": api_action, "data": data.get("dat"), "raw": data}
+
+            if mode == "dynamic_login" and data.get("err") in AUTH_ERROR_CODES and attempt == 1:
+                invalidate_session()
+                continue
+
+            return {
+                "success": False,
+                "api_action": api_action,
+                "status_code": resp.status_code,
+                "err": data.get("err"),
+                "desc": data.get("desc"),
+                "raw": data
+            }
+        except Exception as e:
+            return {"success": False, "api_action": api_action, "error": str(e)}
+
+    return {"success": False, "api_action": api_action, "error": "Max attempts reached"}
+
+
+def fetch_live_telemetry(tz_name=None) -> dict:
+    """
+    Queries live inverter telemetry via querySPDeviceLastData + queryDeviceParsEs (cloud-cached,
+    zero EEPROM wear) and returns normalized metrics for dashboard & safety automations.
+    """
+    dp = _dev_params()
+    tz_name = tz_name or _env("TIMEZONE", DEFAULT_TIMEZONE)
     try:
-        r = requests.post(url, headers=headers, json=payload, timeout=15)
-        if not r.ok:
-            logger.error(f"LINE API returned HTTP {r.status_code}: {r.text}")
-    except Exception as e:
-        logger.error(f"LINE Notification Failed: {e}")
+        tz = pytz.timezone(tz_name)
+    except Exception:
+        tz = pytz.UTC
+
+    sp_res = call_raw_action("querySPDeviceLastData", dp, timeout=20)
+    if not sp_res.get("success"):
+        return {
+            "success": False,
+            "error": sp_res.get("error") or sp_res.get("desc") or "Failed to query telemetry",
+            "raw": sp_res.get("raw")
+        }
+
+    # Flatten all parameter groups from querySPDeviceLastData
+    flat = {}
+    pars = (sp_res.get("data") or {}).get("pars") or {}
+    if isinstance(pars, dict):
+        for group_items in pars.values():
+            if isinstance(group_items, list):
+                for item in group_items:
+                    if isinstance(item, dict) and item.get("id"):
+                        flat[item["id"]] = str(item.get("val", "")).strip()
+
+    # Fetch real active output power (W) from queryDeviceParsEs
+    pars_es_res = call_raw_action("queryDeviceParsEs", dp, timeout=15)
+    es_map = {}
+    if pars_es_res.get("success"):
+        for item in (pars_es_res.get("data") or {}).get("parameter") or []:
+            if isinstance(item, dict) and item.get("par"):
+                es_map[item["par"]] = str(item.get("val", "")).strip()
+
+    battery_soc = _to_int(flat.get("bt_battery_capacity"))
+    battery_voltage = _to_float(flat.get("bt_battery_voltage")) or _to_float(es_map.get("bt_battery_voltage"))
+    battery_charge_a = _to_float(flat.get("bt_battery_charging_current"), 0.0)
+    battery_discharge_a = _to_float(flat.get("bt_battery_discharge_current"), 0.0)
+
+    pv_power = _to_float(flat.get("pv_output_power"), _to_float(es_map.get("pv_output_power"), 0.0))
+    pv_voltage = _to_float(flat.get("pv_input_voltage"), 0.0)
+
+    load_power_w = _to_float(es_map.get("output_power"))
+    load_apparent_va = _to_float(flat.get("bc_output_apparent_power"))
+    load_percent = _to_int(flat.get("bc_battery_capacity"))  # API id for "AC Output Load (%)"
+
+    grid_voltage = _to_float(flat.get("gd_ac_input_voltage"), _to_float(es_map.get("gd_ac_input_voltage"), 0.0))
+    grid_frequency = _to_float(flat.get("gd_ac_input_frequency"), 0.0)
+    grid_online = (grid_voltage is not None and grid_voltage >= 150.0)
+
+    output_voltage = _to_float(flat.get("bc_output_voltage"), _to_float(es_map.get("output_voltage")))
+    output_frequency = _to_float(flat.get("bc_output_frequency"))
+
+    priority_parsed = parse_priority_value(flat.get("bc_output_source_priority"))
+    working_state = flat.get("sy_status", "Unknown")
+
+    now_local = datetime.now(tz).strftime("%Y-%m-%d %H:%M:%S")
+    return {
+        "success": True,
+        "timestamp": now_local,
+        "battery_soc": battery_soc,
+        "battery_voltage": battery_voltage,
+        "battery_charge_current": battery_charge_a,
+        "battery_discharge_current": battery_discharge_a,
+        "battery_status": flat.get("bt_battery_status", "Unknown"),
+        "comeback_utility_voltage": _to_float(flat.get("bt_comeback_utility_iode")),
+        "low_cutoff_voltage": _to_float(flat.get("bt_battery_cut_off_voltage")),
+        "pv_power": pv_power,
+        "pv_voltage": pv_voltage,
+        "pv_status": flat.get("pv_status", "Unknown"),
+        "load_power": load_power_w if load_power_w is not None else load_apparent_va,
+        "load_apparent_power": load_apparent_va,
+        "load_percent": load_percent,
+        "load_status": flat.get("bc_load_status", "Unknown"),
+        "grid_voltage": grid_voltage,
+        "grid_frequency": grid_frequency,
+        "grid_status": flat.get("gd_mains_status", "Unknown"),
+        "grid_online": grid_online,
+        "output_voltage": output_voltage,
+        "output_frequency": output_frequency,
+        "working_state": working_state,
+        "output_priority": priority_parsed,
+        "charger_priority": flat.get("bt_charger_source_priority", "Unknown"),
+        "rated_power": flat.get("sy_nonimal_output_active_power", ""),
+        "device_gts": (sp_res.get("data") or {}).get("gts"),
+    }
 
 
-def call_api(action: str, exit_on_failure: bool = False, force: bool = False) -> dict:
+def fetch_daily_solar_kwh(date_str=None, tz_name=None) -> dict:
+    """
+    Returns today's solar energy generation in kWh.
+    Checks queryDeviceEnergyDay first, then falls back to integrating PV power from queryDeviceDataOneDay.
+    """
+    tz_name = tz_name or _env("TIMEZONE", DEFAULT_TIMEZONE)
+    try:
+        tz = pytz.timezone(tz_name)
+    except Exception:
+        tz = pytz.UTC
+    date_str = date_str or datetime.now(tz).strftime("%Y-%m-%d")
+    dp = _dev_params()
+
+    # 1. Try queryDeviceEnergyDay
+    res = call_raw_action("queryDeviceEnergyDay", f"{dp}&date={date_str}", timeout=15)
+    if res.get("success") and res.get("data") is not None:
+        dat = res["data"]
+        if isinstance(dat, dict):
+            for key in ("energy", "val", "eToday", "pvEnergy"):
+                v = _to_float(dat.get(key))
+                if v is not None:
+                    return {"success": True, "date": date_str, "kwh": round(v, 2), "source": "queryDeviceEnergyDay"}
+        elif isinstance(dat, (int, float, str)):
+            v = _to_float(dat)
+            if v is not None:
+                return {"success": True, "date": date_str, "kwh": round(v, 2), "source": "queryDeviceEnergyDay"}
+
+    # 2. Fallback: integrate PV Input Power time-series from queryDeviceDataOneDay
+    day_res = call_raw_action("queryDeviceDataOneDay", f"{dp}&date={date_str}", timeout=20)
+    if day_res.get("success") and isinstance(day_res.get("data"), dict):
+        titles = day_res["data"].get("title") or []
+        rows = day_res["data"].get("row") or []
+        pv_idx = None
+        ts_idx = None
+        for idx, t in enumerate(titles):
+            t_str = str(t.get("title", "") if isinstance(t, dict) else t).lower()
+            if ts_idx is None and ("time" in t_str or "timestamp" in t_str or "date" in t_str):
+                ts_idx = idx
+            if "pv" in t_str and "power" in t_str:
+                pv_idx = idx
+                break
+
+        if pv_idx is not None and rows:
+            total_wh = 0.0
+            prev_ts = None
+            prev_w = None
+            for row in rows:
+                fields = row.get("field") if isinstance(row, dict) else row
+                if not isinstance(fields, list) or len(fields) <= pv_idx:
+                    continue
+                w = _to_float(fields[pv_idx], 0.0)
+                cur_ts = None
+                if ts_idx is not None and len(fields) > ts_idx:
+                    try:
+                        cur_ts = datetime.strptime(str(fields[ts_idx]).strip()[:19], "%Y-%m-%d %H:%M:%S")
+                    except Exception:
+                        cur_ts = None
+                if prev_ts is not None and cur_ts is not None:
+                    dt_h = abs((cur_ts - prev_ts).total_seconds()) / 3600.0
+                    if 0 < dt_h <= 1.0:
+                        total_wh += ((prev_w + w) / 2.0) * dt_h
+                elif prev_w is not None:
+                    # Default 5-minute sampling interval
+                    total_wh += ((prev_w + w) / 2.0) * (5.0 / 60.0)
+                prev_ts = cur_ts
+                prev_w = w
+            return {
+                "success": True,
+                "date": date_str,
+                "kwh": round(total_wh / 1000.0, 2),
+                "samples": len(rows),
+                "source": "queryDeviceDataOneDay_integrated"
+            }
+
+    # err=12 (ERR_NO_RECORD) means no solar production recorded yet today (e.g., before sunrise)
+    return {"success": True, "date": date_str, "kwh": 0.0, "source": "none_yet"}
+
+
+def fetch_device_warnings() -> dict:
+    """Queries active/recent warnings for this inverter. Treats err=264 as 0 warnings."""
+    dp = _dev_params()
+    res = call_raw_action("queryDeviceWarning", f"{dp}&page=0&pagesize=10", timeout=15)
+
+    if res.get("success"):
+        dat = res.get("data") or {}
+        raw_list = dat.get("warning") or dat.get("warnings") or (dat if isinstance(dat, list) else [])
+        warnings = []
+        for w in raw_list:
+            if isinstance(w, dict):
+                warnings.append({
+                    "id": str(w.get("id", w.get("code", ""))),
+                    "code": str(w.get("code", "")),
+                    "desc": str(w.get("desc", w.get("info", "Unknown warning"))),
+                    "gts": str(w.get("gts", w.get("time", ""))),
+                    "status": w.get("status"),
+                })
+        return {"success": True, "count": len(warnings), "warnings": warnings}
+
+    # err=264 (ERR_NOT_FOUND_DEVICE_WARNING) means zero warnings exist
+    if res.get("err") == 264 or res.get("err") == 12:
+        return {"success": True, "count": 0, "warnings": []}
+
+    return {
+        "success": False,
+        "count": 0,
+        "warnings": [],
+        "error": res.get("error") or res.get("desc") or "Failed to query warnings"
+    }
+
+
+def fetch_ctrl_fields() -> dict:
+    """Returns a concise, human-readable list of all controllable parameters on this inverter."""
+    dp = _dev_params()
+    res = call_raw_action("queryDeviceCtrlField", dp, timeout=20)
+    if not res.get("success"):
+        return {"success": False, "error": res.get("error") or res.get("desc") or "Failed to query control fields"}
+
+    raw_fields = (res.get("data") or {}).get("field") or []
+    fields = []
+    for f in raw_fields:
+        if not isinstance(f, dict):
+            continue
+        items = f.get("item") or []
+        if items:
+            if len(items) <= 6:
+                options_summary = ", ".join(f"{x.get('key')}={x.get('val')}" for x in items)
+            else:
+                options_summary = f"{items[0].get('val')} .. {items[-1].get('val')} ({len(items)} options)"
+        else:
+            options_summary = f.get("hint") or f.get("unit") or ""
+
+        fields.append({
+            "id": f.get("id"),
+            "name": f.get("name"),
+            "options_count": len(items),
+            "options_summary": options_summary,
+        })
+
+    return {
+        "success": True,
+        "devcode": get_device_config()["devcode"],
+        "count": len(fields),
+        "fields": fields,
+    }
+
+
+def discover_device_capabilities() -> dict:
+    """Read-only probe of live telemetry, control fields, plants, daily kWh, and warnings."""
+    dev = get_device_config()
+    dp = _dev_params()
+    today_str = datetime.now(pytz.timezone(_env("TIMEZONE", DEFAULT_TIMEZONE))).strftime("%Y-%m-%d")
+
+    return {
+        "device": dev,
+        "date": today_str,
+        "telemetry": fetch_live_telemetry(),
+        "daily_energy": fetch_daily_solar_kwh(today_str),
+        "warnings": fetch_device_warnings(),
+        "controls": fetch_ctrl_fields(),
+        "plants": call_raw_action("queryPlants", "", timeout=15),
+    }
+
+
+def build_daily_summary_note(telemetry: dict = None, energy: dict = None) -> str:
+    """Formats a compact Daily Solar Summary block for LINE notifications (e.g., at 18:30 SBU switch)."""
+    tz_name = _env("TIMEZONE", DEFAULT_TIMEZONE)
+    try:
+        tz = pytz.timezone(tz_name)
+    except Exception:
+        tz = pytz.UTC
+    today_str = datetime.now(tz).strftime("%Y-%m-%d")
+
+    t = telemetry if (telemetry and telemetry.get("success")) else fetch_live_telemetry(tz_name)
+    e = energy if (energy and energy.get("success")) else fetch_daily_solar_kwh(today_str, tz_name)
+
+    lines = [f"📊 Daily Solar Summary ({today_str}):"]
+    if e and e.get("success"):
+        lines.append(f"• Today Solar Yield: {e.get('kwh', 0.0):.2f} kWh")
+    if t and t.get("success"):
+        soc = t.get("battery_soc")
+        volt = t.get("battery_voltage")
+        pv_w = t.get("pv_power")
+        load_w = t.get("load_power")
+        grid_v = t.get("grid_voltage")
+        grid_txt = f"{grid_v:.1f}V ({'Online' if t.get('grid_online') else 'OFFLINE'})" if grid_v is not None else "N/A"
+        batt_txt = f"{soc}% ({volt:.1f}V)" if (soc is not None and volt is not None) else f"{volt}V"
+        lines.append(f"• Battery: {batt_txt}")
+        lines.append(f"• PV Now: {int(pv_w or 0)}W | Load: {int(load_w or 0)}W")
+        lines.append(f"• Grid: {grid_txt}")
+    return "\n".join(lines)
+
+
+def call_api(action: str, exit_on_failure: bool = False, force: bool = False, extra_line_note: str = None) -> dict:
     """Executes inverter API call with dynamic signing, auto-reauth, retries, and optional date check."""
     if action not in ACTION_DESCRIPTIONS:
         err_msg = f"Error: Unknown action '{action}'"
@@ -460,7 +818,13 @@ def call_api(action: str, exit_on_failure: bool = False, force: bool = False) ->
             if response.ok and data.get("err") == 0:
                 logger.info(f"API Success: {data}")
                 if action != 'read-status':
-                    send_line_debug(description, response.status_code, data, is_success=True)
+                    send_line_debug(
+                        description,
+                        response.status_code,
+                        data,
+                        is_success=True,
+                        extra_note=extra_line_note
+                    )
 
                 parsed = parse_priority_mode(data) if action == 'read-status' else None
                 return {
@@ -477,7 +841,6 @@ def call_api(action: str, exit_on_failure: bool = False, force: bool = False) ->
                 err_code = data.get("err")
                 logger.warning(f"API Failure (attempt {attempt}/{attempts}): {data}")
 
-                # If dynamic login got an auth/sign error, invalidate cache and force re-login on next attempt
                 if auth_mode == "dynamic_login" and err_code in AUTH_ERROR_CODES and attempt < attempts:
                     logger.info("Auth/Sign error detected — invalidating session and re-authenticating...")
                     invalidate_session()
@@ -487,7 +850,13 @@ def call_api(action: str, exit_on_failure: bool = False, force: bool = False) ->
 
                 if attempt == attempts:
                     if action != 'read-status':
-                        send_line_debug(description, response.status_code, data, is_success=False)
+                        send_line_debug(
+                            description,
+                            response.status_code,
+                            data,
+                            is_success=False,
+                            extra_note=extra_line_note
+                        )
                     if exit_on_failure:
                         sys.exit(1)
                     return {
@@ -506,7 +875,13 @@ def call_api(action: str, exit_on_failure: bool = False, force: bool = False) ->
             logger.error(f"Request Exception: {e}")
             if attempt == attempts:
                 if action != 'read-status':
-                    send_line_debug(description, "EXCEPTION", error_info, is_success=False)
+                    send_line_debug(
+                        description,
+                        "EXCEPTION",
+                        error_info,
+                        is_success=False,
+                        extra_note=extra_line_note
+                    )
                 if exit_on_failure:
                     sys.exit(1)
                 return {
@@ -520,82 +895,6 @@ def call_api(action: str, exit_on_failure: bool = False, force: bool = False) ->
                     "data": error_info,
                 }
             time.sleep(2)
-
-
-def call_raw_action(api_action: str, extra_params: str = "", timeout: int = 25) -> dict:
-    """
-    Executes any read-only ShineMonitor/DessMonitor API action using dynamic SHA-1 signing.
-    Automatically re-authenticates once if an auth/sign error occurs.
-    """
-    mode = get_auth_mode()
-    if mode not in ("dynamic_login", "token_secret"):
-        return {
-            "success": False,
-            "error": "Dynamic auth (SHINEMONITOR_USERNAME & SHINEMONITOR_PASSWORD) is required for extended API queries."
-        }
-
-    base_url = get_base_url()
-    action_tail = f"&action={api_action}{extra_params}&i18n=en_US{CLIENT_SUFFIX}"
-    session = make_session()
-
-    for attempt in range(1, 3):
-        if mode == "dynamic_login":
-            token, secret, err = authenticate_dynamic(force_refresh=(attempt > 1))
-            if err:
-                return {"success": False, "error": err, "api_action": api_action}
-        else:
-            token = _env("INVERTER_TOKEN")
-            secret = _env("INVERTER_SECRET")
-
-        salt = str(int(time.time() * 1000))
-        sign = _sha1_hex(salt + secret + token + action_tail)
-        url = f"{base_url}?sign={sign}&salt={salt}&token={token}{action_tail}"
-
-        try:
-            resp = session.get(url, timeout=timeout)
-            try:
-                data = resp.json()
-            except Exception:
-                data = {"raw_text": resp.text}
-
-            if resp.ok and data.get("err") == 0:
-                return {"success": True, "api_action": api_action, "data": data.get("dat"), "raw": data}
-
-            if mode == "dynamic_login" and data.get("err") in AUTH_ERROR_CODES and attempt == 1:
-                invalidate_session()
-                continue
-
-            return {"success": False, "api_action": api_action, "status_code": resp.status_code, "raw": data}
-        except Exception as e:
-            return {"success": False, "api_action": api_action, "error": str(e)}
-
-    return {"success": False, "api_action": api_action, "error": "Max attempts reached"}
-
-
-def discover_device_capabilities() -> dict:
-    """Read-only probe of all live telemetry, control fields, plants, and warnings for this inverter."""
-    dev = get_device_config()
-    dev_params = f"&sn={dev['sn']}&pn={dev['pn']}&devcode={dev['devcode']}&devaddr={dev['devaddr']}"
-    today_str = datetime.now(pytz.timezone(_env("TIMEZONE", DEFAULT_TIMEZONE))).strftime("%Y-%m-%d")
-
-    probes = {
-        "energy_flow": ("queryDeviceEnergyFlowEs", dev_params),
-        "sp_last_data": ("querySPDeviceLastData", dev_params),
-        "device_pars_es": ("queryDeviceParsEs", dev_params),
-        "ctrl_fields": ("queryDeviceCtrlField", dev_params),
-        "plants": ("queryPlants", ""),
-        "device_warnings": ("queryDeviceWarning", f"{dev_params}&page=0&pagesize=10"),
-        "energy_day": ("queryDeviceEnergyDay", f"{dev_params}&date={today_str}"),
-    }
-
-    results = {}
-    for key, (api_action, params) in probes.items():
-        results[key] = call_raw_action(api_action, params, timeout=20)
-    return {
-        "device": dev,
-        "date": today_str,
-        "results": results,
-    }
 
 
 if __name__ == "__main__":
