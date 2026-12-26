@@ -171,6 +171,9 @@ You can deploy directly using Render's Blueprint or create a manual Web Service:
 | `BATTERY_GUARD_COOLDOWN_MIN` | Minimum cooldown minutes between battery guard switches | `60` |
 | `GRID_ALERT_ENABLED` | Send LINE alerts on Grid outage & restore | `true` |
 | `FAULT_ALERT_ENABLED` | Send LINE alerts on new inverter faults/warnings | `true` |
+| `TEMP_ALERT_ENABLED` | Send LINE overheat & cool-down alerts (decoded from PowMr Register 4557) | `true` |
+| `TEMP_WARNING_C` | Inverter overheat LINE alert threshold (°C) | `55` |
+| `TEMP_COOLDOWN_MIN` | Cooldown minutes between repeated overheat alerts | `30` |
 | `API_KEY` | *(Optional)* Protects `/api/trigger` endpoint | *(Optional)* |
 
 ---

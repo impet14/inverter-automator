@@ -45,6 +45,12 @@ services:
         value: "true"
       - key: FAULT_ALERT_ENABLED
         value: "true"
+      - key: TEMP_ALERT_ENABLED
+        value: "true"
+      - key: TEMP_WARNING_C
+        value: "55"
+      - key: TEMP_COOLDOWN_MIN
+        value: "30"
       - key: SHINEMONITOR_COMPANY_KEY
         value: "bnrl_frRFjEz8Mkn"
       - key: SHINEMONITOR_BASE_URL

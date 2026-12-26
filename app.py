@@ -54,6 +54,10 @@ BATTERY_GUARD_COOLDOWN_MIN = int(os.environ.get("BATTERY_GUARD_COOLDOWN_MIN", "6
 GRID_ALERT_ENABLED = os.environ.get("GRID_ALERT_ENABLED", "true").strip().lower() in ("true", "1", "yes")
 FAULT_ALERT_ENABLED = os.environ.get("FAULT_ALERT_ENABLED", "true").strip().lower() in ("true", "1", "yes")
 
+TEMP_ALERT_ENABLED = os.environ.get("TEMP_ALERT_ENABLED", "true").strip().lower() in ("true", "1", "yes")
+TEMP_WARNING_C = float(os.environ.get("TEMP_WARNING_C", "55.0"))
+TEMP_COOLDOWN_MIN = int(os.environ.get("TEMP_COOLDOWN_MIN", "30"))
+
 API_KEY = os.environ.get("API_KEY", "").strip()
 
 # --- Application State ---
@@ -76,6 +80,16 @@ latest_inverter_status = {
 latest_telemetry = None
 latest_daily_energy = {"date": None, "kwh": 0.0, "source": "pending"}
 latest_warnings = {"count": 0, "warnings": [], "checked_at": None}
+temp_stats = {
+    "date": None,
+    "current_c": None,
+    "min_today_c": None,
+    "max_today_c": None,
+    "bus_voltage": None,
+    "overheat_active": False,
+    "last_overheat_alert_ts": 0.0,
+    "updated_at": None,
+}
 
 # Smart Safety Guard & Alert State
 guard_state = {
@@ -340,8 +354,79 @@ def _evaluate_safety_guards(telemetry: dict, warn_res: dict):
             guard_state["low_battery_streak"] = 0
 
 
+def _update_temp_stats(telemetry: dict):
+    """Updates daily min/max/current inverter temperature (Register 4557) & DC Bus voltage (4517)."""
+    if not telemetry or not telemetry.get("success"):
+        return
+    temp_c = telemetry.get("inverter_temp_c")
+    bus_v = telemetry.get("bus_voltage")
+    now_dt = datetime.now(TIMEZONE)
+    today_str = now_dt.strftime("%Y-%m-%d")
+    now_local = now_dt.strftime("%Y-%m-%d %H:%M:%S")
+
+    with state_lock:
+        if temp_stats["date"] != today_str:
+            temp_stats["date"] = today_str
+            temp_stats["min_today_c"] = None
+            temp_stats["max_today_c"] = None
+        if bus_v is not None:
+            temp_stats["bus_voltage"] = bus_v
+        if temp_c is not None:
+            temp_stats["current_c"] = temp_c
+            temp_stats["updated_at"] = now_local
+            if temp_stats["min_today_c"] is None or temp_c < temp_stats["min_today_c"]:
+                temp_stats["min_today_c"] = temp_c
+            if temp_stats["max_today_c"] is None or temp_c > temp_stats["max_today_c"]:
+                temp_stats["max_today_c"] = temp_c
+
+
+def _evaluate_temp_alert(telemetry: dict):
+    """Sends LINE overheat alert if inverter temp >= TEMP_WARNING_C and recovery alert when cooled."""
+    if not TEMP_ALERT_ENABLED:
+        return
+    temp_c = telemetry.get("inverter_temp_c")
+    if temp_c is None:
+        return
+
+    now_ts = time.time()
+    now_local = datetime.now(TIMEZONE).strftime("%Y-%m-%d %H:%M:%S")
+
+    with state_lock:
+        overheat_active = temp_stats["overheat_active"]
+        since_last_min = (now_ts - temp_stats["last_overheat_alert_ts"]) / 60.0
+
+    if temp_c >= TEMP_WARNING_C:
+        if (not overheat_active) or (since_last_min >= TEMP_COOLDOWN_MIN):
+            with state_lock:
+                temp_stats["overheat_active"] = True
+                temp_stats["last_overheat_alert_ts"] = now_ts
+            msg = (
+                f"🔥 Inverter High Temperature Alert! ({now_local})\n"
+                f"----------------------\n"
+                f"• Inverter Temp: {temp_c}°C (Threshold ≥ {TEMP_WARNING_C:.0f}°C)\n"
+                f"• Today Peak: {temp_stats.get('max_today_c')}°C\n"
+                f"• PV: {int(telemetry.get('pv_power') or 0)}W | Load: {int(telemetry.get('load_power') or 0)}W\n"
+                f"• Battery: {telemetry.get('battery_soc')}% ({telemetry.get('battery_voltage')}V)"
+            )
+            logger.warning(msg)
+            inverter_control.send_line_message(msg)
+            record_activity("temp-alert", "monitor", {"success": False, "error": f"High inverter temp: {temp_c}°C"})
+    elif overheat_active and temp_c <= (TEMP_WARNING_C - 5.0):
+        with state_lock:
+            temp_stats["overheat_active"] = False
+        msg = (
+            f"✅ Inverter Temperature Normal ({now_local})\n"
+            f"----------------------\n"
+            f"• Current Temp: {temp_c}°C (Cooled below {TEMP_WARNING_C - 5.0:.0f}°C)\n"
+            f"• Today Peak: {temp_stats.get('max_today_c')}°C"
+        )
+        logger.info(msg)
+        inverter_control.send_line_message(msg)
+        record_activity("temp-alert", "monitor", {"success": True, "summary": f"Temp cooled to {temp_c}°C"})
+
+
 def refresh_telemetry_and_monitor(run_guards: bool = True) -> dict:
-    """Polls cloud telemetry, daily kWh, and warnings, then runs safety guards."""
+    """Polls cloud telemetry, raw Modbus temperature (4557), daily kWh, and warnings, then runs safety guards."""
     global latest_telemetry, latest_daily_energy, latest_warnings
 
     if inverter_control.get_auth_mode() not in ("dynamic_login", "token_secret"):
@@ -356,6 +441,7 @@ def refresh_telemetry_and_monitor(run_guards: bool = True) -> dict:
     if t_res.get("success"):
         with state_lock:
             latest_telemetry = t_res
+        _update_temp_stats(t_res)
         if t_res.get("output_priority"):
             update_inverter_status_from_result("read-status", {"success": True, "parsed": t_res["output_priority"]})
 
@@ -373,10 +459,12 @@ def refresh_telemetry_and_monitor(run_guards: bool = True) -> dict:
 
     if run_guards and t_res.get("success"):
         _evaluate_safety_guards(t_res, w_res)
+        _evaluate_temp_alert(t_res)
 
     return {
         "success": t_res.get("success", False),
         "telemetry": latest_telemetry,
+        "temperature": get_temp_summary(),
         "daily_energy": latest_daily_energy,
         "warnings": latest_warnings,
     }
@@ -409,7 +497,8 @@ def scheduled_sbu_task():
             refreshed = refresh_telemetry_and_monitor(run_guards=False)
             summary_note = inverter_control.build_daily_summary_note(
                 telemetry=refreshed.get("telemetry"),
-                energy=refreshed.get("daily_energy")
+                energy=refreshed.get("daily_energy"),
+                temp_stats=refreshed.get("temperature")
             )
     except Exception as e:
         logger.warning(f"Could not build daily solar summary before SBU switch: {e}")
@@ -622,6 +711,22 @@ def get_next_solar_run():
     }
 
 
+def get_temp_summary():
+    with state_lock:
+        return {
+            "date": temp_stats["date"],
+            "current_c": temp_stats["current_c"],
+            "min_today_c": temp_stats["min_today_c"],
+            "max_today_c": temp_stats["max_today_c"],
+            "bus_voltage": temp_stats["bus_voltage"],
+            "overheat_active": temp_stats["overheat_active"],
+            "warning_threshold_c": TEMP_WARNING_C,
+            "alert_enabled": TEMP_ALERT_ENABLED,
+            "register": 4557,
+            "updated_at": temp_stats["updated_at"],
+        }
+
+
 def get_guard_config_summary():
     with state_lock:
         return {
@@ -635,6 +740,9 @@ def get_guard_config_summary():
             "grid_alert_enabled": GRID_ALERT_ENABLED,
             "fault_alert_enabled": FAULT_ALERT_ENABLED,
             "grid_outage_since": guard_state["grid_outage_since"],
+            "temp_alert_enabled": TEMP_ALERT_ENABLED,
+            "temp_warning_c": TEMP_WARNING_C,
+            "temp_cooldown_min": TEMP_COOLDOWN_MIN,
         }
 
 
@@ -714,6 +822,7 @@ def api_status():
         "auth": inverter_control.get_auth_status(),
         "inverter_mode": latest_inverter_status,
         "telemetry": latest_telemetry,
+        "temperature": get_temp_summary(),
         "daily_energy": latest_daily_energy,
         "warnings": latest_warnings,
         "safety_guards": get_guard_config_summary(),
@@ -743,6 +852,7 @@ def api_telemetry():
     return jsonify({
         "success": True,
         "telemetry": latest_telemetry,
+        "temperature": get_temp_summary(),
         "daily_energy": latest_daily_energy,
         "warnings": latest_warnings,
         "safety_guards": get_guard_config_summary(),
@@ -1051,6 +1161,28 @@ DASHBOARD_HTML = """
                 </div>
                 <div class="card-sub">
                     Freq: {{ ('%.1f Hz' % telemetry.grid_frequency) if (telemetry and telemetry.grid_frequency is not none) else '—' }} • State: {{ telemetry.working_state if telemetry else '—' }}
+                </div>
+            </div>
+
+            <!-- Inverter Temperature Card (Modbus Reg 4557) -->
+            <div class="card">
+                <div class="card-title">
+                    <span>🌡️ Inverter Temp</span>
+                    <span>Reg 4557</span>
+                </div>
+                {% set tc = temp.current_c %}
+                <div class="card-value" style="color: {{ '#ef4444' if (tc is not none and tc >= temp.warning_threshold_c) else ('#f59e0b' if (tc is not none and tc >= 45) else '#34d399') }};">
+                    {{ (tc|string + ' °C') if tc is not none else '—' }}
+                    {% if tc is not none %}
+                        <span style="font-size: 12px; font-weight: 600; color: var(--text-secondary);">
+                            {{ '🔥 HOT' if tc >= temp.warning_threshold_c else ('WARM' if tc >= 45 else 'COOL') }}
+                        </span>
+                    {% endif %}
+                </div>
+                <div class="card-sub">
+                    Today: {{ (temp.min_today_c|string + '–' + temp.max_today_c|string + '°C') if temp.max_today_c is not none else '—' }}
+                    {% if temp.bus_voltage %} • DC Bus: {{ '%dV' % temp.bus_voltage }}{% endif %}<br>
+                    Alert ≥ {{ '%.0f' % temp.warning_threshold_c }}°C ({{ 'ON' if temp.alert_enabled else 'OFF' }})
                 </div>
             </div>
 
@@ -1405,6 +1537,7 @@ def dashboard():
         auth_status=inverter_control.get_auth_status(),
         inverter_mode=latest_inverter_status,
         telemetry=latest_telemetry,
+        temp=get_temp_summary(),
         daily_energy=latest_daily_energy,
         warnings=latest_warnings,
         guards=get_guard_config_summary(),

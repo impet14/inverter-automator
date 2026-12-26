@@ -3,6 +3,8 @@ import sys
 import logging
 import time
 import json
+import base64
+import struct
 import hashlib
 import threading
 from datetime import datetime
@@ -459,6 +461,67 @@ def call_raw_action(api_action: str, extra_params: str = "", timeout: int = 25) 
     return {"success": False, "api_action": api_action, "error": "Max attempts reached"}
 
 
+def parse_raw_modbus_blocks(raw_b64: str) -> dict:
+    """
+    Decodes Eybond queryDeviceLastRawData base64 register blocks.
+    Format per block: [uint16 BE start_reg][uint16 BE end_reg][uint16 LE values...]
+    On PowMr POW-HVM6.2M-48V-N (devcode=2477), this contains Modbus registers 4501..4561,
+    including Register 4557 (Inverter Temperature °C) and Register 4517 (DC Bus Voltage V).
+    """
+    if not raw_b64:
+        return {}
+    try:
+        raw = base64.b64decode(raw_b64)
+    except Exception:
+        return {}
+
+    regs = {}
+    i = 0
+    while i + 4 <= len(raw):
+        start_reg = struct.unpack(">H", raw[i:i + 2])[0]
+        end_reg = struct.unpack(">H", raw[i + 2:i + 4])[0]
+        count = end_reg - start_reg + 1
+        i += 4
+        if count <= 0 or i + count * 2 > len(raw):
+            break
+        for idx in range(count):
+            regs[start_reg + idx] = struct.unpack("<H", raw[i + idx * 2:i + idx * 2 + 2])[0]
+        i += count * 2
+    return regs
+
+
+def fetch_raw_registers() -> dict:
+    """Fetches and decodes raw Modbus registers (4501..4561) via queryDeviceLastRawData."""
+    dp = _dev_params()
+    res = call_raw_action("queryDeviceLastRawData", dp, timeout=15)
+    if not res.get("success") or not isinstance(res.get("data"), dict):
+        return {"success": False, "regs": {}, "error": res.get("error") or res.get("desc")}
+
+    raw_b64 = res["data"].get("dat", "")
+    regs = parse_raw_modbus_blocks(raw_b64)
+
+    # Register 4557: PowMr HVM internal temperature sensor (°C, signed int16)
+    temp_raw = regs.get(4557)
+    inverter_temp_c = None
+    if temp_raw is not None:
+        temp_signed = temp_raw - 65536 if temp_raw >= 32768 else temp_raw
+        if -20 <= temp_signed <= 130:
+            inverter_temp_c = temp_signed
+
+    # Register 4517: Internal DC Bus Voltage (V)
+    bus_raw = regs.get(4517)
+    bus_voltage = float(bus_raw) if (bus_raw is not None and 0 < bus_raw <= 1000) else None
+
+    return {
+        "success": bool(regs),
+        "gts": res["data"].get("gts"),
+        "inverter_temp_c": inverter_temp_c,
+        "bus_voltage": bus_voltage,
+        "reg_count": len(regs),
+        "regs": regs,
+    }
+
+
 def fetch_live_telemetry(tz_name=None) -> dict:
     """
     Queries live inverter telemetry via querySPDeviceLastData + queryDeviceParsEs (cloud-cached,
@@ -519,6 +582,11 @@ def fetch_live_telemetry(tz_name=None) -> dict:
     priority_parsed = parse_priority_value(flat.get("bc_output_source_priority"))
     working_state = flat.get("sy_status", "Unknown")
 
+    # Decode raw Modbus registers (4501..4561) for hidden sensors (Register 4557 = Inverter Temp °C, 4517 = DC Bus V)
+    raw_regs = fetch_raw_registers()
+    inverter_temp_c = raw_regs.get("inverter_temp_c") if raw_regs.get("success") else None
+    bus_voltage = raw_regs.get("bus_voltage") if raw_regs.get("success") else None
+
     now_local = datetime.now(tz).strftime("%Y-%m-%d %H:%M:%S")
     return {
         "success": True,
@@ -543,6 +611,8 @@ def fetch_live_telemetry(tz_name=None) -> dict:
         "grid_online": grid_online,
         "output_voltage": output_voltage,
         "output_frequency": output_frequency,
+        "inverter_temp_c": inverter_temp_c,
+        "bus_voltage": bus_voltage,
         "working_state": working_state,
         "output_priority": priority_parsed,
         "charger_priority": flat.get("bt_charger_source_priority", "Unknown"),
@@ -731,7 +801,7 @@ def discover_device_capabilities() -> dict:
     }
 
 
-def build_daily_summary_note(telemetry: dict = None, energy: dict = None) -> str:
+def build_daily_summary_note(telemetry: dict = None, energy: dict = None, temp_stats: dict = None) -> str:
     """Formats a compact Daily Solar Summary block for LINE notifications (e.g., at 18:30 SBU switch)."""
     tz_name = _env("TIMEZONE", DEFAULT_TIMEZONE)
     try:
@@ -752,10 +822,16 @@ def build_daily_summary_note(telemetry: dict = None, energy: dict = None) -> str
         pv_w = t.get("pv_power")
         load_w = t.get("load_power")
         grid_v = t.get("grid_voltage")
+        temp_c = t.get("inverter_temp_c")
         grid_txt = f"{grid_v:.1f}V ({'Online' if t.get('grid_online') else 'OFFLINE'})" if grid_v is not None else "N/A"
         batt_txt = f"{soc}% ({volt:.1f}V)" if (soc is not None and volt is not None) else f"{volt}V"
         lines.append(f"• Battery: {batt_txt}")
         lines.append(f"• PV Now: {int(pv_w or 0)}W | Load: {int(load_w or 0)}W")
+        if temp_c is not None:
+            temp_line = f"• Inverter Temp: {temp_c}°C"
+            if temp_stats and temp_stats.get("max_today_c") is not None:
+                temp_line += f" (Today: {temp_stats.get('min_today_c')}–{temp_stats.get('max_today_c')}°C)"
+            lines.append(temp_line)
         lines.append(f"• Grid: {grid_txt}")
     return "\n".join(lines)
 
