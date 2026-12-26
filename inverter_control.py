@@ -723,6 +723,7 @@ def discover_device_capabilities() -> dict:
         "warnings": fetch_device_warnings(),
         "controls": fetch_ctrl_fields(),
         "raw_device_last_data": call_raw_action("queryDeviceLastData", dp, timeout=15),
+        "raw_device_last_raw_data": call_raw_action("queryDeviceLastRawData", dp, timeout=15),
         "raw_one_day_columns": one_day_summary,
         "raw_device_pars": call_raw_action("queryDevicePars", dp, timeout=15),
         "raw_bms_last_data": call_raw_action("queryDeviceBmsLastData", dp, timeout=15),
