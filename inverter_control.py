@@ -522,6 +522,82 @@ def call_api(action: str, exit_on_failure: bool = False, force: bool = False) ->
             time.sleep(2)
 
 
+def call_raw_action(api_action: str, extra_params: str = "", timeout: int = 25) -> dict:
+    """
+    Executes any read-only ShineMonitor/DessMonitor API action using dynamic SHA-1 signing.
+    Automatically re-authenticates once if an auth/sign error occurs.
+    """
+    mode = get_auth_mode()
+    if mode not in ("dynamic_login", "token_secret"):
+        return {
+            "success": False,
+            "error": "Dynamic auth (SHINEMONITOR_USERNAME & SHINEMONITOR_PASSWORD) is required for extended API queries."
+        }
+
+    base_url = get_base_url()
+    action_tail = f"&action={api_action}{extra_params}&i18n=en_US{CLIENT_SUFFIX}"
+    session = make_session()
+
+    for attempt in range(1, 3):
+        if mode == "dynamic_login":
+            token, secret, err = authenticate_dynamic(force_refresh=(attempt > 1))
+            if err:
+                return {"success": False, "error": err, "api_action": api_action}
+        else:
+            token = _env("INVERTER_TOKEN")
+            secret = _env("INVERTER_SECRET")
+
+        salt = str(int(time.time() * 1000))
+        sign = _sha1_hex(salt + secret + token + action_tail)
+        url = f"{base_url}?sign={sign}&salt={salt}&token={token}{action_tail}"
+
+        try:
+            resp = session.get(url, timeout=timeout)
+            try:
+                data = resp.json()
+            except Exception:
+                data = {"raw_text": resp.text}
+
+            if resp.ok and data.get("err") == 0:
+                return {"success": True, "api_action": api_action, "data": data.get("dat"), "raw": data}
+
+            if mode == "dynamic_login" and data.get("err") in AUTH_ERROR_CODES and attempt == 1:
+                invalidate_session()
+                continue
+
+            return {"success": False, "api_action": api_action, "status_code": resp.status_code, "raw": data}
+        except Exception as e:
+            return {"success": False, "api_action": api_action, "error": str(e)}
+
+    return {"success": False, "api_action": api_action, "error": "Max attempts reached"}
+
+
+def discover_device_capabilities() -> dict:
+    """Read-only probe of all live telemetry, control fields, plants, and warnings for this inverter."""
+    dev = get_device_config()
+    dev_params = f"&sn={dev['sn']}&pn={dev['pn']}&devcode={dev['devcode']}&devaddr={dev['devaddr']}"
+    today_str = datetime.now(pytz.timezone(_env("TIMEZONE", DEFAULT_TIMEZONE))).strftime("%Y-%m-%d")
+
+    probes = {
+        "energy_flow": ("queryDeviceEnergyFlowEs", dev_params),
+        "sp_last_data": ("querySPDeviceLastData", dev_params),
+        "device_pars_es": ("queryDeviceParsEs", dev_params),
+        "ctrl_fields": ("queryDeviceCtrlField", dev_params),
+        "plants": ("queryPlants", ""),
+        "device_warnings": ("queryDeviceWarning", f"{dev_params}&page=0&pagesize=10"),
+        "energy_day": ("queryDeviceEnergyDay", f"{dev_params}&date={today_str}"),
+    }
+
+    results = {}
+    for key, (api_action, params) in probes.items():
+        results[key] = call_raw_action(api_action, params, timeout=20)
+    return {
+        "device": dev,
+        "date": today_str,
+        "results": results,
+    }
+
+
 if __name__ == "__main__":
     if len(sys.argv) < 2:
         logger.error("No action provided. Usage: python inverter_control.py <read-status|set-solar|set-sbu> [--force]")

@@ -484,6 +484,14 @@ def api_logs():
     return jsonify(list(activity_logs))
 
 
+@app.route('/api/discover')
+def api_discover():
+    """Read-only endpoint to inspect live sensors, control fields, plants, and warnings for this inverter."""
+    if not check_api_key():
+        return jsonify({"success": False, "error": "Unauthorized: Invalid or missing API key"}), 401
+    return jsonify(inverter_control.discover_device_capabilities())
+
+
 # --- Web Dashboard Template ---
 DASHBOARD_HTML = """
 <!DOCTYPE html>
