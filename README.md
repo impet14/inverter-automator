@@ -100,24 +100,32 @@ flowchart TD
 | ⏱️ **Zero-Delay Scheduling** | Runs via `APScheduler` in local timezone (`Asia/Bangkok`), eliminating GitHub Actions delay |
 | 🔐 **Dynamic SHA-1 Auto-Login** | Automatically logs in via SmartESS/ShineMonitor `authSource` and computes fresh SHA-1 signatures — never fails with `ERR_SIGN` |
 | 🛡️ **24/7 Keep-Alive** | UptimeRobot / cron-job.org pings `/ping` every 5–10 mins, keeping Render free tier active indefinitely |
-| 🎛️ **Live Telemetry Dashboard** | Dark-mode dashboard with real-time Battery SOC %, Voltage, PV Watts, Today's kWh, Home Load, Grid status, and Control Explorer |
+| 🎛️ **Live Telemetry Dashboard** | Dark-mode dashboard with real-time Battery SOC %, Voltage, PV Watts, Today's kWh, Home Load, Grid status, **Inverter Temp °C (`Reg 4557`)**, DC Bus V (`Reg 4517`), and Control Explorer |
+| 🌡️ **Inverter Temperature & Overheat Alerts** | Decodes hidden PowMr `POW-HVM6.2M-48V-N` Modbus Register `4557` directly from cloud raw frames — tracks Today Min–Max °C and sends LINE overheat (`≥55°C`) & cooldown alerts |
 | 🛡️ **Smart Battery Guard** | Auto-switches SBU → Solar/Grid early if Battery SOC ≤ 25% or Voltage ≤ 44.0V (2-reading debounce + cooldown) |
 | 🚨 **Grid Outage & Fault Alerts** | Instant LINE alerts on Grid outage/restore, inverter fault state, and new hardware warnings |
-| 📊 **Daily Solar Summary (18:30)** | Includes today's total Solar yield (kWh), Battery SOC/Voltage, PV/Load, and Grid status in the 18:30 LINE notification |
+| 📊 **Daily Solar Summary (18:30)** | Includes today's total Solar yield (kWh), Battery SOC/Voltage, PV/Load, Inverter Temp °C, and Grid status in the 18:30 LINE notification |
 | 📅 **Billing Period Late Solar** | Automatically shifts Solar start from **04:00 AM → 10:00 AM** on days **24–26** of each month (configurable) |
 | 🔧 **Control Explorer (`/api/controls`)** | Read-only inspector listing all 31 controllable settings exposed by your inverter (`devcode=2477`) |
-| 🔄 **Retry & Resilience** | Retries failed commands up to 3 times and auto-reauthenticates if a session token expires |
+| 🔄 **Fork-Safe & Self-Healing** | Gunicorn `post_fork` hook (`gunicorn.conf.py`) + automatic scheduler thread verification & auto-reauthentication |
 | 🔌 **REST API & Webhooks** | Trigger commands remotely via simple HTTP POST/GET requests from shortcuts or automations |
-| ⚙️ **Configurable via Env Vars** | No secrets stored in git; customize schedules, credentials, and device codes via Render dashboard |
+| ⚙️ **Configurable via Env Vars** | No secrets stored in git; customize schedules, credentials, safety thresholds, and device codes via Render dashboard |
+
+---
+
+## 📚 Deep-Dive Documentation
+
+- 📖 [**Hardware & Parameter Reference (`docs/HARDWARE_PARAMETERS.md`)**](docs/HARDWARE_PARAMETERS.md) — Full **PowMr `POW-HVM6.2M-48V-N`** (`devcode=2477`) hardware specs, all live sensors, current EEPROM settings, all 31 controllable fields, and the complete 61-register raw Modbus binary map (`4501–4561`).
+- 📘 [**Platform, API & Operations Manual (`docs/PLATFORM_AND_API_GUIDE.md`)**](docs/PLATFORM_AND_API_GUIDE.md) — SmartESS / ShineMonitor / DessMonitor SHA-1 authentication protocol, verified cloud API matrix, Render + Gunicorn fork-safety guide, keep-alive rules, full env var reference, REST API docs, and troubleshooting playbook.
 
 ---
 
 ## 🚀 Quick Start & Deployment
 
 ### 1. Prerequisites
-- A **ShineMonitor-compatible** inverter (Growatt, PowMr, DESS, etc.)
+- A **ShineMonitor / SmartESS / DessMonitor-compatible** inverter (e.g., **PowMr `POW-HVM6.2M-48V-N`**, Growatt, DESS, etc.)
 - A **Render.com** account (Free tier)
-- An **UptimeRobot.com** account (Free tier)
+- An **UptimeRobot.com** (or **cron-job.org**) account (Free tier)
 - A **LINE Messaging API** bot channel token & user ID
 
 ---
@@ -131,7 +139,8 @@ You can deploy directly using Render's Blueprint or create a manual Web Service:
 2. In the [Render Dashboard](https://dashboard.render.com/), click **New +** → **Blueprint**.
 3. Select your repository. Render will automatically detect `render.yaml`.
 4. Fill in your environment variables:
-   - `INVERTER_TOKEN`: Your captured ShineMonitor API token
+   - `SHINEMONITOR_USERNAME`: Your SmartESS / DessMonitor login username
+   - `SHINEMONITOR_PASSWORD`: Your SmartESS / DessMonitor login password
    - `LINE_CHANNEL_ACCESS_TOKEN`: Your LINE bot Channel Access Token
    - `LINE_USER_ID`: Your LINE user ID (starts with `U...`)
 5. Click **Apply**. Render will build and deploy your service!
@@ -142,7 +151,7 @@ You can deploy directly using Render's Blueprint or create a manual Web Service:
    - **Language**: `Python 3`
    - **Region**: `Singapore` (closest to Southeast Asia)
    - **Build Command**: `pip install -r requirements.txt`
-   - **Start Command**: `gunicorn --workers 1 --threads 4 --bind 0.0.0.0:$PORT app:app`
+   - **Start Command**: `gunicorn -c gunicorn.conf.py app:app`
    - **Plan**: `Free`
 3. Add the following **Environment Variables**:
 
