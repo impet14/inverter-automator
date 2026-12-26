@@ -146,7 +146,11 @@ You can deploy directly using Render's Blueprint or create a manual Web Service:
 
 | Variable | Description | Default / Example |
 |---|---|---|
-| `INVERTER_TOKEN` | **(Required)** ShineMonitor authentication token | `e.g. 5f8a...` |
+| `SHINEMONITOR_USERNAME` | **(Recommended)** ShineMonitor / SmartESS login username (auto-generates fresh SHA-1 signatures so `ERR_SIGN` never happens) | `your_username` |
+| `SHINEMONITOR_PASSWORD` | **(Recommended)** ShineMonitor / SmartESS login password | `your_password` |
+| `SHINEMONITOR_COMPANY_KEY` | *(Optional)* SmartESS/DessMonitor company key | `bnrl_frRFjEz8Mkn` |
+| `SHINEMONITOR_BASE_URL` | *(Optional)* ShineMonitor API base URL | `http://android.shinemonitor.com/public/` |
+| `INVERTER_TOKEN` | *(Legacy Fallback)* Static ShineMonitor token (only used if username/password are not set) | `e.g. 5f8a...` |
 | `LINE_CHANNEL_ACCESS_TOKEN` | **(Required)** LINE Messaging API channel access token | `e.g. eyJ...` |
 | `LINE_USER_ID` | **(Required)** Your personal LINE User ID | `e.g. U12345678...` |
 | `TIMEZONE` | Timezone for scheduler and dashboard | `Asia/Bangkok` |
@@ -160,19 +164,19 @@ You can deploy directly using Render's Blueprint or create a manual Web Service:
 
 ---
 
-## 📡 UptimeRobot Keep-Alive Setup
+## 📡 UptimeRobot / cron-job.org Keep-Alive Setup
 
-Render free web services spin down after **15 minutes** of HTTP inactivity. UptimeRobot prevents this by pinging your service every 5 minutes.
+Render free web services spin down after **15 minutes** of HTTP inactivity. An external pinger prevents this by pinging `/ping` every **5 minutes**.
 
-1. Create a free account at [UptimeRobot.com](https://uptimerobot.com).
+1. Create a free account at [UptimeRobot.com](https://uptimerobot.com) (or [cron-job.org](https://cron-job.org/) as a reliable backup/alternative).
 2. Click **+ Add New Monitor**:
    - **Monitor Type**: `HTTP(s)`
    - **Friendly Name**: `Inverter Automator Keep-Alive`
-   - **URL (or IP)**: `https://<YOUR-RENDER-APP-NAME>.onrender.com/health`
+   - **URL (or IP)**: `https://<YOUR-RENDER-APP-NAME>.onrender.com/ping`
    - **Monitoring Interval**: `Every 5 minutes`
 3. Click **Create Monitor**.
 
-🎉 **That's it!** UptimeRobot will ping `/health` every 5 minutes. Your Render service will stay awake 24/7/365, and your scheduled tasks will fire with millisecond precision!
+🎉 **That's it!** Pinging `/ping` every 5 minutes keeps your Render service awake 24/7/365, and the dashboard tracks external keep-alive pings separately from Render's internal health checks!
 
 ---
 

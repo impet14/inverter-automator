@@ -27,6 +27,14 @@ services:
         value: "0"
       - key: BILLING_SKIP_DAYS
         value: "24,25"
+      - key: SHINEMONITOR_COMPANY_KEY
+        value: "bnrl_frRFjEz8Mkn"
+      - key: SHINEMONITOR_BASE_URL
+        value: "http://android.shinemonitor.com/public/"
+      - key: SHINEMONITOR_USERNAME
+        sync: false
+      - key: SHINEMONITOR_PASSWORD
+        sync: false
       - key: INVERTER_TOKEN
         sync: false
       - key: LINE_CHANNEL_ACCESS_TOKEN

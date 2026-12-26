@@ -54,6 +54,8 @@ jobs:
 
       - name: Run Inverter Command
         env:
+          SHINEMONITOR_USERNAME: ${{ secrets.SHINEMONITOR_USERNAME }}
+          SHINEMONITOR_PASSWORD: ${{ secrets.SHINEMONITOR_PASSWORD }}
           INVERTER_TOKEN: ${{ secrets.INVERTER_TOKEN }}
           LINE_CHANNEL_ACCESS_TOKEN: ${{ secrets.LINE_CHANNEL_ACCESS_TOKEN }}
           LINE_USER_ID: ${{ secrets.LINE_USER_ID }}

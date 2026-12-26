@@ -1,5 +1,4 @@
 import os
-import sys
 import logging
 import time
 from datetime import datetime
@@ -21,7 +20,7 @@ logger = logging.getLogger("inverter-automator")
 
 # --- Configuration ---
 PORT = int(os.environ.get("PORT", "10000"))
-TIMEZONE_NAME = os.environ.get("TIMEZONE", "Asia/Bangkok")
+TIMEZONE_NAME = os.environ.get("TIMEZONE", "Asia/Bangkok").strip() or "Asia/Bangkok"
 try:
     TIMEZONE = pytz.timezone(TIMEZONE_NAME)
 except Exception:
@@ -30,16 +29,16 @@ except Exception:
 
 # Schedules (Configurable via env vars, with defaults matching UTC+7 times)
 # 04:00, 04:10, 04:20 Bangkok time = 21:00, 21:10, 21:20 UTC
-SOLAR_HOURS = os.environ.get("SOLAR_CRON_HOUR", "4")
-SOLAR_MINUTES = os.environ.get("SOLAR_CRON_MINUTE", "0,10,20")
+SOLAR_HOURS = os.environ.get("SOLAR_CRON_HOUR", "4").strip() or "4"
+SOLAR_MINUTES = os.environ.get("SOLAR_CRON_MINUTE", "0,10,20").strip() or "0,10,20"
 
 # 18:30 Bangkok time = 11:30 UTC
-SBU_HOURS = os.environ.get("SBU_CRON_HOUR", "18")
-SBU_MINUTES = os.environ.get("SBU_CRON_MINUTE", "30")
+SBU_HOURS = os.environ.get("SBU_CRON_HOUR", "18").strip() or "18"
+SBU_MINUTES = os.environ.get("SBU_CRON_MINUTE", "30").strip() or "30"
 
 # Status check every 4 hours
-STATUS_HOURS = os.environ.get("STATUS_CRON_HOUR", "*/4")
-STATUS_MINUTES = os.environ.get("STATUS_CRON_MINUTE", "0")
+STATUS_HOURS = os.environ.get("STATUS_CRON_HOUR", "*/4").strip() or "*/4"
+STATUS_MINUTES = os.environ.get("STATUS_CRON_MINUTE", "0").strip() or "0"
 
 API_KEY = os.environ.get("API_KEY", "").strip()
 
@@ -47,8 +46,12 @@ API_KEY = os.environ.get("API_KEY", "").strip()
 app = Flask(__name__)
 
 SERVICE_START_TIME = datetime.now(pytz.UTC)
-ping_counter = 0
-last_ping_time = None
+external_ping_counter = 0
+last_external_ping_time = None
+last_external_ping_source = None
+internal_health_counter = 0
+last_internal_health_time = None
+
 latest_inverter_status = {
     "mode": "Unknown",
     "description": "Not yet checked",
@@ -58,6 +61,7 @@ latest_inverter_status = {
 }
 activity_logs = deque(maxlen=60)
 state_lock = threading.Lock()
+
 
 def get_uptime_string():
     delta = datetime.now(pytz.UTC) - SERVICE_START_TIME
@@ -73,12 +77,42 @@ def get_uptime_string():
     parts.append(f"{seconds}s")
     return " ".join(parts)
 
+
+def _is_render_internal_healthcheck() -> bool:
+    ua = (request.headers.get("User-Agent") or "").strip()
+    if ua.lower().startswith("render/"):
+        return True
+    # Render internal probes come directly without X-Forwarded-For / CF-Ray
+    if not request.headers.get("X-Forwarded-For") and not request.headers.get("CF-Ray") and "uptimerobot" not in ua.lower():
+        return True
+    return False
+
+
+def _record_external_ping(source_hint=None):
+    global external_ping_counter, last_external_ping_time, last_external_ping_source
+    ua = (request.headers.get("User-Agent") or "unknown").strip()
+    if source_hint:
+        source = source_hint
+    elif "uptimerobot" in ua.lower():
+        source = "UptimeRobot"
+    elif "cron-job" in ua.lower():
+        source = "cron-job.org"
+    elif "betterstack" in ua.lower() or "betteruptime" in ua.lower():
+        source = "BetterStack"
+    else:
+        source = ua[:40]
+    with state_lock:
+        external_ping_counter += 1
+        last_external_ping_time = datetime.now(TIMEZONE).strftime("%Y-%m-%d %H:%M:%S")
+        last_external_ping_source = source
+
+
 def record_activity(action, trigger_type, result):
     with state_lock:
         now_local = datetime.now(TIMEZONE).strftime("%Y-%m-%d %H:%M:%S")
         is_skipped = result.get("skipped", False)
         is_success = result.get("success", False)
-        
+
         if is_skipped:
             status = "skipped"
             message = result.get("reason", "Skipped by rule")
@@ -91,21 +125,25 @@ def record_activity(action, trigger_type, result):
         else:
             status = "failure"
             message = result.get("error") or str(result.get("data", "Failed"))
-            
+
         activity_logs.appendleft({
             "timestamp": now_local,
             "action": action,
             "trigger": trigger_type,
             "status": status,
-            "message": str(message)[:180],
+            "message": str(message)[:200],
             "raw": result
         })
 
-def update_inverter_status_from_result(result):
+
+def update_inverter_status_from_result(action, result):
     global latest_inverter_status
-    if not result:
+    if not result or not result.get("success") or result.get("skipped"):
         return
+
+    now_local = datetime.now(TIMEZONE).strftime("%Y-%m-%d %H:%M:%S")
     parsed = result.get("parsed")
+
     if parsed:
         with state_lock:
             latest_inverter_status = {
@@ -113,25 +151,49 @@ def update_inverter_status_from_result(result):
                 "description": parsed.get("description", "Unknown"),
                 "val": parsed.get("val"),
                 "icon": parsed.get("icon", "⚡"),
-                "checked_at": datetime.now(TIMEZONE).strftime("%Y-%m-%d %H:%M:%S")
+                "checked_at": now_local
             }
+    elif action == "set-solar":
+        with state_lock:
+            latest_inverter_status = {
+                "mode": "SOLAR",
+                "description": "Solar First",
+                "val": 1,
+                "icon": "☀️",
+                "checked_at": now_local
+            }
+    elif action == "set-sbu":
+        with state_lock:
+            latest_inverter_status = {
+                "mode": "SBU",
+                "description": "Solar-Battery-Utility",
+                "val": 2,
+                "icon": "🔋",
+                "checked_at": now_local
+            }
+
 
 # --- Scheduled Task Callbacks ---
 def scheduled_solar_task():
     logger.info("Executing scheduled SOLAR task")
     result = inverter_control.call_api('set-solar', exit_on_failure=False, force=False)
     record_activity('set-solar', 'scheduled', result)
+    update_inverter_status_from_result('set-solar', result)
+
 
 def scheduled_sbu_task():
     logger.info("Executing scheduled SBU task")
     result = inverter_control.call_api('set-sbu', exit_on_failure=False, force=False)
     record_activity('set-sbu', 'scheduled', result)
+    update_inverter_status_from_result('set-sbu', result)
+
 
 def scheduled_status_task():
     logger.info("Executing scheduled STATUS check task")
     result = inverter_control.call_api('read-status', exit_on_failure=False, force=False)
     record_activity('read-status', 'scheduled', result)
-    update_inverter_status_from_result(result)
+    update_inverter_status_from_result('read-status', result)
+
 
 # --- Scheduler Initialization ---
 scheduler = BackgroundScheduler(timezone=TIMEZONE, misfire_grace_time=300)
@@ -165,19 +227,22 @@ scheduler.add_job(
 
 if not scheduler.running:
     scheduler.start()
-    logger.info(f"APScheduler started in timezone: {TIMEZONE_NAME}")
+    logger.info(f"APScheduler started in timezone: {TIMEZONE_NAME} | Auth mode: {inverter_control.get_auth_mode()}")
     for j in scheduler.get_jobs():
         logger.info(f" - Configured Job '{j.id}': {j.name} (Next run: {j.next_run_time})")
 
-# Run initial status check in background after 5s
+
+# Run initial status check in background after 3s
 def initial_status_check():
-    time.sleep(5)
+    time.sleep(3)
     logger.info("Running startup initial inverter status check...")
     res = inverter_control.call_api('read-status', exit_on_failure=False, force=True)
     record_activity('read-status', 'startup', res)
-    update_inverter_status_from_result(res)
+    update_inverter_status_from_result('read-status', res)
+
 
 threading.Thread(target=initial_status_check, daemon=True).start()
+
 
 # --- Helper Functions for Endpoints ---
 def check_api_key():
@@ -185,6 +250,7 @@ def check_api_key():
         return True
     provided = request.headers.get("X-API-Key") or request.args.get("key") or request.form.get("key")
     return provided == API_KEY
+
 
 def get_next_job_runs():
     runs = {}
@@ -208,16 +274,39 @@ def get_next_job_runs():
             runs[j.id] = {"name": j.name, "next_run": "Paused", "time_until": ""}
     return runs
 
+
 # --- Routes ---
 
-@app.route('/health')
 @app.route('/ping')
+def ping():
+    """Dedicated External Keep-Alive Endpoint (Use this URL in UptimeRobot / cron-job.org)."""
+    _record_external_ping()
+    now_local = datetime.now(TIMEZONE).strftime("%Y-%m-%d %H:%M:%S %Z")
+    return jsonify({
+        "status": "ok",
+        "service": "inverter-automator",
+        "alive_24_7": True,
+        "uptime": get_uptime_string(),
+        "external_pings_received": external_ping_counter,
+        "last_external_ping": last_external_ping_time,
+        "last_external_source": last_external_ping_source,
+        "timezone": TIMEZONE_NAME,
+        "current_time": now_local,
+        "scheduler_active": scheduler.running
+    }), 200
+
+
+@app.route('/health')
 def health():
-    """UptimeRobot Keep-Alive Endpoint."""
-    global ping_counter, last_ping_time
-    with state_lock:
-        ping_counter += 1
-        last_ping_time = datetime.now(TIMEZONE).strftime("%Y-%m-%d %H:%M:%S")
+    """Render Internal Health Check & External Keep-Alive Endpoint."""
+    global internal_health_counter, last_internal_health_time
+
+    if _is_render_internal_healthcheck():
+        with state_lock:
+            internal_health_counter += 1
+            last_internal_health_time = datetime.now(TIMEZONE).strftime("%Y-%m-%d %H:%M:%S")
+    else:
+        _record_external_ping()
 
     now_local = datetime.now(TIMEZONE).strftime("%Y-%m-%d %H:%M:%S %Z")
     return jsonify({
@@ -225,16 +314,21 @@ def health():
         "service": "inverter-automator",
         "alive_24_7": True,
         "uptime": get_uptime_string(),
-        "pings_received": ping_counter,
-        "last_ping": last_ping_time,
+        "pings_received": external_ping_counter,
+        "last_ping": last_external_ping_time,
+        "external_pings_received": external_ping_counter,
+        "last_external_ping": last_external_ping_time,
+        "last_external_source": last_external_ping_source,
+        "internal_health_checks": internal_health_counter,
         "timezone": TIMEZONE_NAME,
         "current_time": now_local,
         "scheduler_active": scheduler.running
     }), 200
 
+
 @app.route('/api/status')
 def api_status():
-    """Returns complete JSON status of the service and scheduler."""
+    """Returns complete JSON status of the service, auth, and scheduler."""
     is_skip, current_day = inverter_control.is_billing_skip_day(TIMEZONE_NAME)
     now_local = datetime.now(TIMEZONE).strftime("%Y-%m-%d %H:%M:%S %Z")
     now_utc = datetime.now(pytz.UTC).strftime("%Y-%m-%d %H:%M:%S UTC")
@@ -245,8 +339,13 @@ def api_status():
         "timezone": TIMEZONE_NAME,
         "current_time_local": now_local,
         "current_time_utc": now_utc,
-        "pings_received": ping_counter,
-        "last_ping": last_ping_time,
+        "pings_received": external_ping_counter,
+        "last_ping": last_external_ping_time,
+        "external_pings_received": external_ping_counter,
+        "last_external_ping": last_external_ping_time,
+        "last_external_source": last_external_ping_source,
+        "internal_health_checks": internal_health_counter,
+        "auth": inverter_control.get_auth_status(),
         "inverter_mode": latest_inverter_status,
         "billing_gate": {
             "current_day": current_day,
@@ -258,14 +357,50 @@ def api_status():
         "recent_activities": list(activity_logs)
     })
 
+
+@app.route('/api/auth-test', methods=['GET', 'POST'])
+def api_auth_test():
+    """Tests ShineMonitor dynamic authentication (re-logs in and reports result without exposing secrets)."""
+    if not check_api_key():
+        return jsonify({"success": False, "error": "Unauthorized: Invalid or missing API key"}), 401
+
+    mode = inverter_control.get_auth_mode()
+    if mode != "dynamic_login":
+        return jsonify({
+            "success": False,
+            "auth_mode": mode,
+            "message": "Dynamic login is not configured. Set SHINEMONITOR_USERNAME and SHINEMONITOR_PASSWORD in Render Environment."
+        }), 200
+
+    token, secret, err = inverter_control.authenticate_dynamic(force_refresh=True)
+    if err:
+        return jsonify({
+            "success": False,
+            "auth_mode": mode,
+            "error": err
+        }), 200
+
+    return jsonify({
+        "success": True,
+        "auth_mode": mode,
+        "message": "Dynamic ShineMonitor authentication succeeded!",
+        "auth": inverter_control.get_auth_status()
+    }), 200
+
+
 @app.route('/api/trigger', methods=['GET', 'POST'])
 def api_trigger():
     """Manual trigger endpoint for inverter actions."""
     if not check_api_key():
         return jsonify({"success": False, "error": "Unauthorized: Invalid or missing API key"}), 401
 
-    action = request.args.get("action") or request.form.get("action") or (request.json.get("action") if request.is_json else None)
-    force = request.args.get("force", "false").lower() in ("true", "1") or (request.json.get("force") if request.is_json else False)
+    json_body = request.get_json(silent=True) or {}
+    action = request.args.get("action") or request.form.get("action") or json_body.get("action")
+    force_raw = request.args.get("force")
+    if force_raw is not None:
+        force = force_raw.lower() in ("true", "1", "yes")
+    else:
+        force = bool(json_body.get("force", False))
 
     if not action:
         return jsonify({"success": False, "error": "Missing 'action' parameter (read-status, set-solar, set-sbu)"}), 400
@@ -275,16 +410,16 @@ def api_trigger():
 
     result = inverter_control.call_api(action, exit_on_failure=False, force=force)
     record_activity(action, 'manual', result)
-    
-    if action == 'read-status':
-        update_inverter_status_from_result(result)
+    update_inverter_status_from_result(action, result)
 
     return jsonify(result)
+
 
 @app.route('/api/logs')
 def api_logs():
     """Returns recent activity logs."""
     return jsonify(list(activity_logs))
+
 
 # --- Web Dashboard Template ---
 DASHBOARD_HTML = """
@@ -294,7 +429,7 @@ DASHBOARD_HTML = """
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>⚡ Inverter Automator</title>
-    <link rel="icon" href="data:image/svg+xml,<svg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220%22%3E<text y=%2226%22 font-size=%2228%22>⚡</text></svg>">
+    <link rel="icon" href="data:image/svg+xml,<svg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 32 32%22><text y=%2226%22 font-size=%2226%22>⚡</text></svg>">
     <style>
         :root {
             --bg: #0b0f19;
@@ -312,9 +447,9 @@ DASHBOARD_HTML = """
         * { box-sizing: border-box; margin: 0; padding: 0; font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif; }
         body { background-color: var(--bg); color: var(--text-primary); min-height: 100vh; padding: 24px 16px; }
         .container { max-width: 1040px; margin: 0 auto; }
-        
+
         /* Header */
-        header { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 16px; margin-bottom: 24px; padding-bottom: 20px; border-bottom: 1px solid var(--border); }
+        header { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 16px; margin-bottom: 20px; padding-bottom: 18px; border-bottom: 1px solid var(--border); }
         .brand { display: flex; align-items: center; gap: 12px; }
         .logo { font-size: 32px; background: linear-gradient(135deg, #fbbf24, #f59e0b); -webkit-background-clip: text; -webkit-text-fill-color: transparent; }
         h1 { font-size: 24px; font-weight: 700; }
@@ -323,21 +458,24 @@ DASHBOARD_HTML = """
         .badge { display: inline-flex; align-items: center; gap: 6px; padding: 6px 12px; border-radius: 9999px; font-size: 12px; font-weight: 600; }
         .badge-alive { background: rgba(16, 185, 129, 0.15); color: #34d399; border: 1px solid rgba(16, 185, 129, 0.3); }
         .badge-render { background: rgba(59, 130, 246, 0.15); color: #60a5fa; border: 1px solid rgba(59, 130, 246, 0.3); }
+        .badge-warn { background: rgba(245, 158, 11, 0.15); color: #fbbf24; border: 1px solid rgba(245, 158, 11, 0.35); }
         .pulse-dot { width: 8px; height: 8px; border-radius: 50%; background-color: #10b981; box-shadow: 0 0 10px #10b981; animation: pulse 2s infinite; }
         @keyframes pulse { 0% { opacity: 1; transform: scale(1); } 50% { opacity: 0.4; transform: scale(0.85); } 100% { opacity: 1; transform: scale(1); } }
-        
-        /* UptimeRobot Notice */
-        .ping-banner { background: rgba(30, 41, 59, 0.6); border: 1px solid var(--border); border-radius: 12px; padding: 12px 18px; margin-bottom: 24px; display: flex; justify-content: space-between; align-items: center; font-size: 13px; color: var(--text-secondary); flex-wrap: wrap; gap: 10px; }
+
+        /* Banners */
+        .ping-banner { background: rgba(30, 41, 59, 0.6); border: 1px solid var(--border); border-radius: 12px; padding: 12px 18px; margin-bottom: 16px; display: flex; justify-content: space-between; align-items: center; font-size: 13px; color: var(--text-secondary); flex-wrap: wrap; gap: 10px; }
         .ping-banner strong { color: var(--text-primary); }
-        
+        .warn-banner { background: rgba(245, 158, 11, 0.12); border: 1px solid rgba(245, 158, 11, 0.4); border-radius: 12px; padding: 12px 18px; margin-bottom: 18px; font-size: 13px; color: #fde68a; line-height: 1.5; }
+        .warn-banner code { background: rgba(15, 23, 42, 0.7); padding: 2px 6px; border-radius: 4px; color: #fff; }
+
         /* Grid Layout */
-        .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 16px; margin-bottom: 24px; }
+        .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(230px, 1fr)); gap: 16px; margin-bottom: 24px; }
         .card { background: var(--surface); border: 1px solid var(--border); border-radius: 16px; padding: 20px; box-shadow: 0 4px 20px var(--card-glow); transition: transform 0.2s, border-color 0.2s; }
         .card:hover { transform: translateY(-2px); border-color: rgba(96, 165, 250, 0.4); }
-        .card-title { font-size: 12px; text-transform: uppercase; letter-spacing: 0.05em; color: var(--text-secondary); margin-bottom: 8px; display: flex; align-items: center; justify-content: space-between; }
-        .card-value { font-size: 22px; font-weight: 700; color: var(--text-primary); margin-bottom: 4px; display: flex; align-items: center; gap: 8px; }
+        .card-title { font-size: 12px; text-transform: uppercase; letter-spacing: 0.05em; color: var(--text-secondary); margin-bottom: 8px; display: flex; align-items: center; justify-content: space-between; gap: 6px; }
+        .card-value { font-size: 20px; font-weight: 700; color: var(--text-primary); margin-bottom: 4px; display: flex; align-items: center; gap: 8px; }
         .card-sub { font-size: 13px; color: var(--text-secondary); }
-        
+
         /* Action Controls */
         .controls-card { background: var(--surface); border: 1px solid var(--border); border-radius: 16px; padding: 22px; margin-bottom: 24px; }
         .controls-header { display: flex; justify-content: space-between; align-items: center; margin-bottom: 16px; flex-wrap: wrap; gap: 12px; }
@@ -351,12 +489,12 @@ DASHBOARD_HTML = """
         .btn-status { background: var(--surface-hover); border: 1px solid var(--border); color: var(--text-primary); }
         .btn-status:hover { background: #273557; border-color: #3b82f6; }
         .btn:disabled { opacity: 0.5; cursor: not-allowed; }
-        
+
         .force-checkbox-wrap { display: flex; align-items: center; gap: 8px; font-size: 13px; color: var(--text-secondary); cursor: pointer; user-select: none; }
         .force-checkbox-wrap input { width: 16px; height: 16px; accent-color: var(--solar); cursor: pointer; }
-        
+
         /* Feedback Toast */
-        #feedback-toast { display: none; padding: 12px 18px; border-radius: 10px; margin-top: 16px; font-size: 13px; font-weight: 500; animation: fadeIn 0.3s; }
+        #feedback-toast { display: none; padding: 12px 18px; border-radius: 10px; margin-top: 16px; font-size: 13px; font-weight: 500; animation: fadeIn 0.3s; word-break: break-word; }
         .toast-success { background: rgba(16, 185, 129, 0.15); border: 1px solid rgba(16, 185, 129, 0.4); color: #34d399; }
         .toast-failure { background: rgba(239, 68, 68, 0.15); border: 1px solid rgba(239, 68, 68, 0.4); color: #f87171; }
         .toast-skipped { background: rgba(245, 158, 11, 0.15); border: 1px solid rgba(245, 158, 11, 0.4); color: #fbbf24; }
@@ -376,10 +514,8 @@ DASHBOARD_HTML = """
         .status-failure { background: rgba(239, 68, 68, 0.2); color: #f87171; }
         .status-skipped { background: rgba(245, 158, 11, 0.2); color: #fbbf24; }
         .tag-trigger { padding: 2px 6px; border-radius: 4px; font-size: 11px; background: rgba(148, 163, 184, 0.15); color: #94a3b8; }
-        
+
         footer { margin-top: 32px; text-align: center; font-size: 12px; color: var(--text-secondary); }
-        footer a { color: #60a5fa; text-decoration: none; }
-        footer a:hover { text-decoration: underline; }
     </style>
 </head>
 <body>
@@ -395,6 +531,9 @@ DASHBOARD_HTML = """
             </div>
             <div class="header-badges">
                 <span class="badge badge-alive"><div class="pulse-dot"></div> 24/7 Active</span>
+                <span class="badge {{ 'badge-alive' if auth_status.is_dynamic else 'badge-warn' }}">
+                    {{ '🔐' if auth_status.is_dynamic else '⚠️' }} {{ auth_status.label }}
+                </span>
                 <span class="badge badge-render">Uptime: {{ uptime }}</span>
             </div>
         </header>
@@ -402,12 +541,20 @@ DASHBOARD_HTML = """
         <!-- Keep-Alive Banner -->
         <div class="ping-banner">
             <div>
-                <strong>📡 UptimeRobot Keep-Alive:</strong> 
-                <span>{{ ping_counter }} pings received</span> • 
-                <span>Last ping: {{ last_ping or 'Waiting for first ping' }}</span>
+                <strong>📡 External Keep-Alive (/ping):</strong>
+                <span>{{ external_ping_counter }} external pings</span> •
+                <span>Last: {{ last_external_ping or 'None since boot (Configure UptimeRobot / cron-job.org to ping /ping every 5m)' }}</span>
+                {% if last_external_source %}<span>({{ last_external_source }})</span>{% endif %}
             </div>
             <div>Timezone: <strong>{{ timezone_name }}</strong></div>
         </div>
+
+        {% if not auth_status.is_dynamic %}
+        <div class="warn-banner">
+            <strong>⚠️ Legacy Static Signature Active:</strong> ShineMonitor may return <code>ERR_SIGN</code> with static tokens.
+            To fix permanently, set <code>SHINEMONITOR_USERNAME</code> and <code>SHINEMONITOR_PASSWORD</code> in your Render Environment Variables so the service auto-signs every request with fresh SHA-1 signatures.
+        </div>
+        {% endif %}
 
         <!-- Metric Cards Grid -->
         <div class="grid">
@@ -456,7 +603,7 @@ DASHBOARD_HTML = """
             <!-- Billing Gate Status -->
             <div class="card">
                 <div class="card-title">
-                    <span>📅 Billing Gate (Days 24–25)</span>
+                    <span>📅 Billing Gate (Days {{ skip_days_str }})</span>
                     <span>Day {{ billing_day }}</span>
                 </div>
                 <div class="card-value" style="font-size: 18px;">
@@ -485,17 +632,22 @@ DASHBOARD_HTML = """
                     <span>Override billing skip (Force)</span>
                 </label>
             </div>
-            
+
             <div class="btn-group">
-                <button class="btn btn-solar" onclick="triggerAction('set-solar')">
+                <button class="btn btn-solar action-btn" onclick="triggerAction('set-solar')">
                     ☀️ Switch to Solar (val=1)
                 </button>
-                <button class="btn btn-sbu" onclick="triggerAction('set-sbu')">
+                <button class="btn btn-sbu action-btn" onclick="triggerAction('set-sbu')">
                     🔋 Switch to SBU (val=2)
                 </button>
-                <button class="btn btn-status" onclick="triggerAction('read-status')">
+                <button class="btn btn-status action-btn" onclick="triggerAction('read-status')">
                     📊 Query Inverter Status
                 </button>
+                {% if auth_status.mode == 'dynamic_login' %}
+                <button class="btn btn-status action-btn" onclick="testAuth()">
+                    🔐 Refresh Auth Session
+                </button>
+                {% endif %}
             </div>
 
             <div id="feedback-toast"></div>
@@ -545,18 +697,26 @@ DASHBOARD_HTML = """
 
         <!-- Footer -->
         <footer>
-            Inverter Automator • Kept alive by UptimeRobot • Powered by Render Web Service
+            Inverter Automator • Keep-Alive Endpoint: /ping • Powered by Render Web Service
         </footer>
     </div>
 
     <script>
-        async function triggerAction(action) {
+        function setButtonsDisabled(disabled) {
+            document.querySelectorAll('.action-btn').forEach(btn => btn.disabled = disabled);
+        }
+
+        function showToast(cls, text) {
             const toast = document.getElementById('feedback-toast');
-            const force = document.getElementById('force-checkbox').checked;
-            
             toast.style.display = 'block';
-            toast.className = 'toast-skipped';
-            toast.innerHTML = '⏳ Executing ' + action + '... Please wait...';
+            toast.className = cls;
+            toast.textContent = text;
+        }
+
+        async function triggerAction(action) {
+            const force = document.getElementById('force-checkbox').checked;
+            setButtonsDisabled(true);
+            showToast('toast-skipped', '⏳ Executing ' + action + '... Please wait...');
 
             try {
                 const response = await fetch(`/api/trigger?action=${encodeURIComponent(action)}&force=${force}`, {
@@ -565,24 +725,38 @@ DASHBOARD_HTML = """
                 const data = await response.json();
 
                 if (data.skipped) {
-                    toast.className = 'toast-skipped';
-                    toast.innerHTML = '⚠️ Skipped: ' + (data.reason || 'Billing period protection active.');
+                    showToast('toast-skipped', '⚠️ Skipped: ' + (data.reason || 'Billing period protection active.'));
                 } else if (data.success) {
-                    toast.className = 'toast-success';
-                    toast.innerHTML = '✅ Success: ' + action + ' executed successfully!';
+                    showToast('toast-success', '✅ Success: ' + action + ' executed successfully!');
                 } else {
-                    toast.className = 'toast-failure';
-                    toast.innerHTML = '❌ Failed: ' + (data.error || JSON.stringify(data.data || 'Unknown error'));
+                    showToast('toast-failure', '❌ Failed: ' + (data.error || JSON.stringify(data.data || 'Unknown error')));
                 }
-                
-                // Auto reload page after 2 seconds to refresh cards
+
                 setTimeout(() => {
                     window.location.reload();
                 }, 2200);
-
             } catch (err) {
-                toast.className = 'toast-failure';
-                toast.innerHTML = '❌ Network error: ' + err.message;
+                showToast('toast-failure', '❌ Network error: ' + err.message);
+                setButtonsDisabled(false);
+            }
+        }
+
+        async function testAuth() {
+            setButtonsDisabled(true);
+            showToast('toast-skipped', '🔐 Testing ShineMonitor dynamic authentication...');
+
+            try {
+                const response = await fetch('/api/auth-test', { method: 'POST' });
+                const data = await response.json();
+                if (data.success) {
+                    showToast('toast-success', '✅ ' + (data.message || 'Authentication succeeded!'));
+                } else {
+                    showToast('toast-failure', '❌ Auth Failed: ' + (data.error || data.message || 'Unknown error'));
+                }
+            } catch (err) {
+                showToast('toast-failure', '❌ Network error: ' + err.message);
+            } finally {
+                setButtonsDisabled(false);
             }
         }
     </script>
@@ -590,24 +764,31 @@ DASHBOARD_HTML = """
 </html>
 """
 
+
 @app.route('/')
 def dashboard():
     """Web Dashboard UI."""
+    ua = (request.headers.get("User-Agent") or "").lower()
+    if any(k in ua for k in ("uptimerobot", "cron-job", "betterstack", "betteruptime")):
+        _record_external_ping()
+
     is_skip, current_day = inverter_control.is_billing_skip_day(TIMEZONE_NAME)
     skip_days_str = ", ".join(str(d) for d in inverter_control.get_billing_skip_days())
     solar_mins_display = SOLAR_MINUTES if "," in SOLAR_MINUTES else SOLAR_MINUTES.zfill(2)
     sbu_mins_display = SBU_MINUTES.zfill(2) if SBU_MINUTES.isdigit() else SBU_MINUTES
     solar_label = f"{SOLAR_HOURS.zfill(2)}:{solar_mins_display} ({TIMEZONE_NAME})"
     sbu_label = f"{SBU_HOURS.zfill(2)}:{sbu_mins_display} ({TIMEZONE_NAME})"
-    
+
     return render_template_string(
         DASHBOARD_HTML,
         uptime=get_uptime_string(),
-        ping_counter=ping_counter,
-        last_ping=last_ping_time,
+        external_ping_counter=external_ping_counter,
+        last_external_ping=last_external_ping_time,
+        last_external_source=last_external_ping_source,
         timezone_name=TIMEZONE_NAME,
         solar_schedule_label=solar_label,
         sbu_schedule_label=sbu_label,
+        auth_status=inverter_control.get_auth_status(),
         inverter_mode=latest_inverter_status,
         next_runs=get_next_job_runs(),
         billing_day=current_day,
@@ -615,6 +796,7 @@ def dashboard():
         skip_days_str=skip_days_str,
         logs=list(activity_logs)
     )
+
 
 if __name__ == '__main__':
     logger.info(f"Starting Inverter Automator Web Server on port {PORT}...")
