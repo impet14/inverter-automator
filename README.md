@@ -100,8 +100,9 @@ flowchart TD
 | ⏱️ **Zero-Delay Scheduling** | Runs via `APScheduler` in local timezone (`Asia/Bangkok`), eliminating GitHub Actions delay |
 | 🔐 **Dynamic SHA-1 Auto-Login** | Automatically logs in via SmartESS/ShineMonitor `authSource` and computes fresh SHA-1 signatures — never fails with `ERR_SIGN` |
 | 🛡️ **24/7 Keep-Alive** | UptimeRobot / cron-job.org pings `/ping` every 5–10 mins, keeping Render free tier active indefinitely |
-| 🎛️ **Live Telemetry Dashboard** | Dark-mode dashboard with real-time Battery SOC %, Voltage, PV Watts, Today's kWh, Home Load, Grid status, **Inverter Temp °C (`Reg 4557`)**, DC Bus V (`Reg 4517`), and Control Explorer |
-| 🌡️ **Inverter Temperature & Overheat Alerts** | Decodes hidden PowMr `POW-HVM6.2M-48V-N` Modbus Register `4557` directly from cloud raw frames — tracks Today Min–Max °C and sends LINE overheat (`≥55°C`) & cooldown alerts |
+| 🎛️ **Commercial SolarOS SCADA UI** | Responsive 6-view SaaS dashboard (Dark Pro & Light themes) with animated SVG Energy Flow infographic, interactive Chart.js analytics, 24h Schedule Timeline, Hardware & Modbus Inspector, filterable Audit Logs, and CSV export |
+| 💾 **Zero-Cost Hybrid Database ($0/mo)** | Built-in local SQLite (WAL mode) + automatic Eybond Cloud 5-min history backfill on startup/date change + optional plug-and-play free PostgreSQL (`DATABASE_URL` via Neon.tech or Supabase) |
+| 🌡️ **2-Tier Thermal Guard (`Reg 4557`)** | Decodes hidden PowMr `POW-HVM6.2M-48V-N` Modbus Register `4557` directly from cloud raw frames — tracks Today Min–Max °C with 4-zone gauge and 2-tier LINE alerts (**Warning ≥ 75°C**, **Critical ≥ 85°C**, **Cool-down ≤ 68°C**) |
 | 🛡️ **Smart Battery Guard** | Auto-switches SBU → Solar/Grid early if Battery SOC ≤ 25% or Voltage ≤ 44.0V (2-reading debounce + cooldown) |
 | 🚨 **Grid Outage & Fault Alerts** | Instant LINE alerts on Grid outage/restore, inverter fault state, and new hardware warnings |
 | 📊 **Daily Solar Summary (18:30)** | Includes today's total Solar yield (kWh), Battery SOC/Voltage, PV/Load, Inverter Temp °C, and Grid status in the 18:30 LINE notification |
@@ -117,6 +118,7 @@ flowchart TD
 
 - 📖 [**Hardware & Parameter Reference (`docs/HARDWARE_PARAMETERS.md`)**](docs/HARDWARE_PARAMETERS.md) — Full **PowMr `POW-HVM6.2M-48V-N`** (`devcode=2477`) hardware specs, all live sensors, current EEPROM settings, all 31 controllable fields, and the complete 61-register raw Modbus binary map (`4501–4561`).
 - 📘 [**Platform, API & Operations Manual (`docs/PLATFORM_AND_API_GUIDE.md`)**](docs/PLATFORM_AND_API_GUIDE.md) — SmartESS / ShineMonitor / DessMonitor SHA-1 authentication protocol, verified cloud API matrix, Render + Gunicorn fork-safety guide, keep-alive rules, full env var reference, REST API docs, and troubleshooting playbook.
+- ⚠️ [**Concerns, Thermal Action Plan & Roadmap (`docs/CONCERNS_AND_ACTION_ITEMS.md`)**](docs/CONCERNS_AND_ACTION_ITEMS.md) — Tracked hardware/thermal/platform checklist including the midday **88–89°C inverter cooling plan**, SmartESS protection settings, overnight battery drain analysis, and $0/mo PostgreSQL persistence guide.
 
 ---
 
@@ -180,10 +182,12 @@ You can deploy directly using Render's Blueprint or create a manual Web Service:
 | `BATTERY_GUARD_COOLDOWN_MIN` | Minimum cooldown minutes between battery guard switches | `60` |
 | `GRID_ALERT_ENABLED` | Send LINE alerts on Grid outage & restore | `true` |
 | `FAULT_ALERT_ENABLED` | Send LINE alerts on new inverter faults/warnings | `true` |
-| `TEMP_ALERT_ENABLED` | Send LINE overheat & cool-down alerts (decoded from PowMr Register 4557) | `true` |
-| `TEMP_WARNING_C` | Inverter overheat LINE alert threshold (°C) | `55` |
+| `TEMP_ALERT_ENABLED` | Send 2-tier LINE overheat & cool-down alerts (decoded from PowMr Register 4557) | `true` |
+| `TEMP_WARNING_C` | Tier-1 Warning inverter temperature threshold (°C) | `75` |
+| `TEMP_CRITICAL_C` | Tier-2 Critical inverter overheat threshold (°C, near ~95–100°C Error 02 trip) | `85` |
 | `TEMP_COOLDOWN_MIN` | Cooldown minutes between repeated overheat alerts | `30` |
-| `API_KEY` | *(Optional)* Protects `/api/trigger` endpoint | *(Optional)* |
+| `DATABASE_URL` | *(Optional, $0/mo)* Free external PostgreSQL URL (Neon.tech / Supabase) for permanent multi-year storage across Render deploys; defaults to built-in SQLite + cloud backfill | *(Optional)* |
+| `API_KEY` | *(Optional)* Protects `/api/trigger`, `/api/auth-test`, and `/api/discover` | *(Optional)* |
 
 ---
 
@@ -271,9 +275,14 @@ POST /api/trigger?action=set-solar&force=true
 GET /api/status
 ```
 
-### 4. Recent Logs
+### 4. Historical Analytics, Hardware & CSV Exports
 ```bash
-GET /api/logs
+GET /api/history?date=YYYY-MM-DD&refresh=false   # 24h time-series + daily summaries (auto cloud backfill)
+GET /api/hardware                                 # All 60+ categorized parameters + 61 raw Modbus registers
+GET /api/controls                                 # All 31 remotely controllable settings
+GET /api/logs?limit=100&status=&action=&q=        # Filterable, searchable persistent audit logs
+GET /api/export/csv?type=telemetry&date=YYYY-MM-DD
+GET /api/export/csv?type=logs
 ```
 
 ---

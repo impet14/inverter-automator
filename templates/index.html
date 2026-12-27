@@ -1,0 +1,903 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>SolarOS SCADA — PowMr POW-HVM6.2M-48V-N Energy Platform</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;500;600;700&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="{{ url_for('static', filename='css/dashboard.css') }}" />
+  <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.7/dist/chart.umd.min.js" defer></script>
+  <script>
+    window.APP_BOOT = {
+      timezone: {{ timezone_name | tojson }},
+      todayDate: {{ today_date | tojson }},
+      apiKeyRequired: {{ api_key_required | tojson }}
+    };
+  </script>
+  <script src="{{ url_for('static', filename='js/dashboard.js') }}" defer></script>
+</head>
+<body>
+  <div class="app-shell">
+    <!-- Mobile Backdrop -->
+    <div id="sidebarBackdrop" class="sidebar-backdrop" aria-hidden="true"></div>
+
+    <!-- Left Navigation Sidebar -->
+    <aside id="sidebar" class="sidebar" aria-label="Primary Navigation">
+      <div class="brand">
+        <div class="brand-logo" aria-hidden="true">
+          <svg viewBox="0 0 36 36" fill="none">
+            <rect width="36" height="36" rx="10" fill="url(#brandGrad)"/>
+            <path d="M19.5 7L10 20h7l-1.5 9L26 16h-7l.5-9z" fill="#fff"/>
+            <defs>
+              <linearGradient id="brandGrad" x1="0" y1="0" x2="36" y2="36" gradientUnits="userSpaceOnUse">
+                <stop stop-color="#f59e0b"/>
+                <stop offset="1" stop-color="#ea580c"/>
+              </linearGradient>
+            </defs>
+          </svg>
+        </div>
+        <div class="brand-text">
+          <span class="brand-title">SolarOS <span class="brand-tag">SCADA</span></span>
+          <span class="brand-sub">POW-HVM6.2M-48V-N</span>
+        </div>
+      </div>
+
+      <nav class="nav-menu">
+        <div class="nav-section-label">OPERATIONS</div>
+        <button class="nav-item active" data-view="overview">
+          <span class="nav-icon">⚡</span>
+          <span class="nav-label">Overview &amp; Energy Flow</span>
+        </button>
+        <button class="nav-item" data-view="analytics">
+          <span class="nav-icon">📈</span>
+          <span class="nav-label">Analytics &amp; Charts</span>
+        </button>
+        <button class="nav-item" data-view="controls">
+          <span class="nav-icon">🎛️</span>
+          <span class="nav-label">Automation &amp; Controls</span>
+        </button>
+
+        <div class="nav-section-label">INSPECTION</div>
+        <button class="nav-item" data-view="hardware">
+          <span class="nav-icon">🔧</span>
+          <span class="nav-label">Hardware &amp; Modbus</span>
+        </button>
+        <button class="nav-item" data-view="logs">
+          <span class="nav-icon">📋</span>
+          <span class="nav-label">Activity &amp; Audit Logs</span>
+        </button>
+        <button class="nav-item" data-view="health">
+          <span class="nav-icon">🛡️</span>
+          <span class="nav-label">Platform &amp; Concerns</span>
+          <span id="navConcernDot" class="nav-dot hidden" title="Active thermal/system advisory"></span>
+        </button>
+      </nav>
+
+      <div class="sidebar-footer">
+        <div class="sidebar-meta-row">
+          <span class="meta-k">Cost Tier</span>
+          <span class="badge badge-success">FREE $0/mo</span>
+        </div>
+        <div class="sidebar-meta-row">
+          <span class="meta-k">Database</span>
+          <span id="sideDbEngine" class="mono-sm">SQLite</span>
+        </div>
+        <div class="sidebar-meta-row">
+          <span class="meta-k">Uptime</span>
+          <span id="sideUptime" class="mono-sm">--</span>
+        </div>
+      </div>
+    </aside>
+
+    <!-- Main Workspace -->
+    <div class="main-wrap">
+      <!-- Top Status Header -->
+      <header class="topbar">
+        <div class="topbar-left">
+          <button id="menuToggle" class="icon-btn mobile-only" aria-label="Toggle Menu">☰</button>
+          <div>
+            <h1 id="pageTitle" class="page-title">Overview &amp; Live Energy Flow</h1>
+            <div class="page-sub">
+              <span id="liveClock" class="mono-sm">--</span>
+              <span class="sep">•</span>
+              <span id="deviceSnPill" class="mono-sm">SN: --</span>
+            </div>
+          </div>
+        </div>
+
+        <div class="topbar-right">
+          <span id="badgeLive" class="status-pill pill-online">
+            <span class="pulse-dot"></span>
+            <span id="badgeLiveText">24/7 ACTIVE</span>
+          </span>
+          <span id="badgeAuth" class="status-pill pill-neutral hidden-sm">AUTH: --</span>
+          <span id="badgeModeTop" class="status-pill pill-mode">MODE: --</span>
+          {% if api_key_required %}
+          <button id="btnApiKey" class="icon-btn" title="Configure API Key">🔑</button>
+          {% endif %}
+          <button id="btnRefreshAll" class="btn btn-primary btn-sm" title="Fetch fresh live telemetry">
+            <span id="refreshSpinner" class="btn-icon">↻</span>
+            <span class="hidden-sm">Sync Live</span>
+          </button>
+          <button id="btnTheme" class="icon-btn" title="Toggle Dark/Light Theme" aria-label="Toggle Theme">☀️</button>
+        </div>
+      </header>
+
+      <!-- Global Toast Container -->
+      <div id="toastHost" class="toast-host" aria-live="polite"></div>
+
+      <!-- Content Views -->
+      <main class="content">
+        <!-- =========================================================
+             VIEW 1: OVERVIEW & ENERGY FLOW
+        ========================================================== -->
+        <section id="view-overview" class="view active">
+          <!-- Dynamic Thermal / Warning Banner -->
+          <div id="thermalBanner" class="alert-banner hidden">
+            <div class="alert-banner-icon" id="thermalBannerIcon">🔥</div>
+            <div class="alert-banner-body">
+              <div class="alert-banner-title" id="thermalBannerTitle">High Inverter Temperature Detected</div>
+              <div class="alert-banner-desc" id="thermalBannerDesc">
+                Check airflow, clean dust mesh filters, and review the cooling action plan.
+              </div>
+            </div>
+            <button class="btn btn-outline btn-sm" data-goto="health">View Cooling Guide →</button>
+          </div>
+
+          <!-- Animated SVG Energy Flow Infographic -->
+          <div class="card flow-card">
+            <div class="card-header">
+              <div>
+                <h2 class="card-title">Live Power Topology &amp; Energy Flow</h2>
+                <p class="card-sub">Real-time 6.2kW Hybrid Inverter telemetry (Cloud + Hidden Modbus Reg 4557 / 4517)</p>
+              </div>
+              <div class="flow-legend">
+                <span class="legend-chip"><i class="dot dot-pv"></i>Solar PV</span>
+                <span class="legend-chip"><i class="dot dot-batt"></i>48V Battery</span>
+                <span class="legend-chip"><i class="dot dot-grid"></i>Utility Grid</span>
+                <span class="legend-chip"><i class="dot dot-load"></i>Home Load</span>
+              </div>
+            </div>
+
+            <div class="flow-svg-wrap">
+              <svg id="energyFlowSvg" viewBox="0 0 920 340" class="energy-svg" role="img" aria-label="Live Inverter Energy Flow Diagram">
+                <defs>
+                  <filter id="glowAmber" x="-30%" y="-30%" width="160%" height="160%">
+                    <feGaussianBlur stdDeviation="4" result="blur"/>
+                    <feMerge><feMergeNode in="blur"/><feMergeNode in="SourceGraphic"/></feMerge>
+                  </filter>
+                  <linearGradient id="hubGrad" x1="0" y1="0" x2="1" y2="1">
+                    <stop offset="0%" stop-color="var(--hub-grad-a)"/>
+                    <stop offset="100%" stop-color="var(--hub-grad-b)"/>
+                  </linearGradient>
+                </defs>
+
+                <!-- Connector Tracks (Background) -->
+                <path d="M 220 90 C 310 90, 310 155, 372 155" class="flow-track" />
+                <path d="M 220 250 C 310 250, 310 185, 372 185" class="flow-track" />
+                <path d="M 548 155 C 610 155, 610 90, 700 90" class="flow-track" />
+                <path d="M 548 185 C 610 185, 610 250, 700 250" class="flow-track" />
+
+                <!-- Animated Active Flow Lines -->
+                <path id="pathPvToInv" d="M 220 90 C 310 90, 310 155, 372 155" class="flow-line flow-pv idle" />
+                <path id="pathGridToInv" d="M 220 250 C 310 250, 310 185, 372 185" class="flow-line flow-grid idle" />
+                <path id="pathInvToLoad" d="M 548 155 C 610 155, 610 90, 700 90" class="flow-line flow-load idle" />
+                <path id="pathInvToBatt" d="M 548 185 C 610 185, 610 250, 700 250" class="flow-line flow-batt idle" />
+
+                <!-- Flow Direction Pills on Paths -->
+                <g transform="translate(275, 108)">
+                  <rect x="-32" y="-11" width="64" height="22" rx="11" class="flow-pill-bg"/>
+                  <text id="lblFlowPv" x="0" y="4" text-anchor="middle" class="flow-pill-txt">0 W</text>
+                </g>
+                <g transform="translate(275, 232)">
+                  <rect x="-36" y="-11" width="72" height="22" rx="11" class="flow-pill-bg"/>
+                  <text id="lblFlowGrid" x="0" y="4" text-anchor="middle" class="flow-pill-txt">-- V</text>
+                </g>
+                <g transform="translate(645, 108)">
+                  <rect x="-32" y="-11" width="64" height="22" rx="11" class="flow-pill-bg"/>
+                  <text id="lblFlowLoad" x="0" y="4" text-anchor="middle" class="flow-pill-txt">0 W</text>
+                </g>
+                <g transform="translate(645, 232)">
+                  <rect x="-38" y="-11" width="76" height="22" rx="11" class="flow-pill-bg"/>
+                  <text id="lblFlowBatt" x="0" y="4" text-anchor="middle" class="flow-pill-txt">Idle</text>
+                </g>
+
+                <!-- NODE 1: SOLAR PV (Top Left) -->
+                <g class="flow-node" transform="translate(20, 32)">
+                  <rect width="200" height="116" rx="16" class="node-card node-pv"/>
+                  <text x="18" y="28" class="node-title">☀️ SOLAR PV ARRAY</text>
+                  <text id="svgPvWatts" x="18" y="66" class="node-value val-pv">-- W</text>
+                  <text id="svgPvSub" x="18" y="88" class="node-sub">Voltage: -- V</text>
+                  <text id="svgPvToday" x="18" y="105" class="node-sub-accent">Today: -- kWh</text>
+                </g>
+
+                <!-- NODE 2: UTILITY GRID (Bottom Left) -->
+                <g class="flow-node" transform="translate(20, 192)">
+                  <rect width="200" height="116" rx="16" class="node-card node-grid"/>
+                  <text x="18" y="28" class="node-title">🔌 UTILITY GRID</text>
+                  <text id="svgGridStatus" x="18" y="66" class="node-value val-grid">--</text>
+                  <text id="svgGridVolt" x="18" y="88" class="node-sub">-- V • -- Hz</text>
+                  <text id="svgGridWarn" x="18" y="105" class="node-sub">Warnings: 0</text>
+                </g>
+
+                <!-- CENTER HUB: INVERTER -->
+                <g class="flow-hub" transform="translate(372, 82)">
+                  <rect width="176" height="176" rx="22" fill="url(#hubGrad)" class="hub-box"/>
+                  <text x="88" y="30" text-anchor="middle" class="hub-label">POWMR 6.2kW</text>
+                  <text id="svgInvMode" x="88" y="60" text-anchor="middle" class="hub-mode">--</text>
+                  <text id="svgInvState" x="88" y="80" text-anchor="middle" class="hub-state">Checking...</text>
+
+                  <!-- Thermal Pill inside Hub -->
+                  <rect id="svgTempBox" x="22" y="96" width="132" height="34" rx="10" class="hub-temp-bg"/>
+                  <text id="svgInvTemp" x="88" y="118" text-anchor="middle" class="hub-temp-txt">🌡️ -- °C</text>
+
+                  <text id="svgBusVolt" x="88" y="152" text-anchor="middle" class="hub-bus">DC Bus: -- V</text>
+                </g>
+
+                <!-- NODE 3: HOME AC LOAD (Top Right) -->
+                <g class="flow-node" transform="translate(700, 32)">
+                  <rect width="200" height="116" rx="16" class="node-card node-load"/>
+                  <text x="18" y="28" class="node-title">🏠 HOME AC LOAD</text>
+                  <text id="svgLoadWatts" x="18" y="66" class="node-value val-load">-- W</text>
+                  <text id="svgLoadVa" x="18" y="88" class="node-sub">-- VA • --% Cap</text>
+                  <text id="svgOutVolt" x="18" y="105" class="node-sub">Out: -- V / -- Hz</text>
+                </g>
+
+                <!-- NODE 4: 48V BATTERY (Bottom Right) -->
+                <g class="flow-node" transform="translate(700, 192)">
+                  <rect width="200" height="116" rx="16" class="node-card node-batt"/>
+                  <text x="18" y="28" class="node-title">🔋 48V BATTERY</text>
+                  <text id="svgBattSoc" x="18" y="66" class="node-value val-batt">--%</text>
+                  <text id="svgBattVolt" x="18" y="88" class="node-sub">-- V • Chg --A / Dis --A</text>
+                  <rect x="18" y="98" width="164" height="7" rx="3.5" class="svg-bar-bg"/>
+                  <rect id="svgBattBar" x="18" y="98" width="0" height="7" rx="3.5" class="svg-bar-fill"/>
+                </g>
+              </svg>
+            </div>
+          </div>
+
+          <!-- 6 Commercial KPI Cards -->
+          <div class="kpi-grid">
+            <!-- Battery KPI -->
+            <div class="card kpi-card">
+              <div class="kpi-head">
+                <span class="kpi-label">Battery Storage</span>
+                <span id="kpiBattTag" class="badge badge-success">48V Bank</span>
+              </div>
+              <div class="kpi-main">
+                <span id="kpiBattSoc" class="kpi-num c-batt">--%</span>
+                <span id="kpiBattVolt" class="kpi-unit">-- V</span>
+              </div>
+              <div class="progress-track">
+                <div id="kpiBattProgress" class="progress-fill bg-batt" style="width:0%"></div>
+              </div>
+              <div class="kpi-foot">
+                <span id="kpiBattCurrent">Chg: --A • Dis: --A</span>
+                <span id="kpiBattGuard" class="mono-xs">Guard: 25% / 44V</span>
+              </div>
+            </div>
+
+            <!-- Solar KPI -->
+            <div class="card kpi-card">
+              <div class="kpi-head">
+                <span class="kpi-label">Solar PV Generation</span>
+                <span id="kpiPvYieldBadge" class="badge badge-amber">-- kWh</span>
+              </div>
+              <div class="kpi-main">
+                <span id="kpiPvWatts" class="kpi-num c-pv">-- W</span>
+                <span id="kpiPvVolt" class="kpi-unit">-- V</span>
+              </div>
+              <div class="progress-track">
+                <div id="kpiPvProgress" class="progress-fill bg-pv" style="width:0%"></div>
+              </div>
+              <div class="kpi-foot">
+                <span id="kpiPvCap">Max Array: 6,500 W</span>
+                <span id="kpiPvSource" class="mono-xs">--</span>
+              </div>
+            </div>
+
+            <!-- Load KPI -->
+            <div class="card kpi-card">
+              <div class="kpi-head">
+                <span class="kpi-label">AC Output Load</span>
+                <span id="kpiLoadPctBadge" class="badge badge-cyan">--%</span>
+              </div>
+              <div class="kpi-main">
+                <span id="kpiLoadWatts" class="kpi-num c-load">-- W</span>
+                <span id="kpiLoadVa" class="kpi-unit">-- VA</span>
+              </div>
+              <div class="progress-track">
+                <div id="kpiLoadProgress" class="progress-fill bg-load" style="width:0%"></div>
+              </div>
+              <div class="kpi-foot">
+                <span id="kpiOutSpec">Out: -- V / -- Hz</span>
+                <span class="mono-xs">Rated: 6,200 W</span>
+              </div>
+            </div>
+
+            <!-- Thermal KPI (Reg 4557) -->
+            <div class="card kpi-card" id="kpiThermalCard">
+              <div class="kpi-head">
+                <span class="kpi-label">Inverter Temp (Reg 4557)</span>
+                <span id="kpiTempBandBadge" class="badge badge-neutral">--</span>
+              </div>
+              <div class="kpi-main">
+                <span id="kpiTempNow" class="kpi-num">-- °C</span>
+                <span id="kpiBusVolt" class="kpi-unit">Bus: --V</span>
+              </div>
+              <!-- 4-Zone Thermal Gauge -->
+              <div class="thermal-bar-wrap">
+                <div class="thermal-bar">
+                  <div class="t-zone z-cool" style="width:55%"></div>
+                  <div class="t-zone z-warm" style="width:15%"></div>
+                  <div class="t-zone z-warn" style="width:15%"></div>
+                  <div class="t-zone z-crit" style="width:15%"></div>
+                  <div id="thermalMarker" class="thermal-marker" style="left:0%"></div>
+                </div>
+              </div>
+              <div class="kpi-foot">
+                <span id="kpiTempMinMax">Today: -- – -- °C</span>
+                <span id="kpiTempThresh" class="mono-xs">Warn 75° / Crit 85°</span>
+              </div>
+            </div>
+
+            <!-- Grid & Health KPI -->
+            <div class="card kpi-card">
+              <div class="kpi-head">
+                <span class="kpi-label">Utility Grid &amp; Faults</span>
+                <span id="kpiGridBadge" class="badge badge-violet">--</span>
+              </div>
+              <div class="kpi-main">
+                <span id="kpiGridVolt" class="kpi-num c-grid">-- V</span>
+                <span id="kpiGridFreq" class="kpi-unit">-- Hz</span>
+              </div>
+              <div class="kpi-foot-split">
+                <div>
+                  <div class="mini-k">Active Warnings</div>
+                  <div id="kpiWarnCount" class="mini-v">0 Active</div>
+                </div>
+                <div>
+                  <div class="mini-k">Working State</div>
+                  <div id="kpiWorkState" class="mini-v">--</div>
+                </div>
+              </div>
+            </div>
+
+            <!-- Automation & Next Switch KPI -->
+            <div class="card kpi-card">
+              <div class="kpi-head">
+                <span class="kpi-label">Automation Schedule</span>
+                <span id="kpiBillingBadge" class="badge badge-neutral">Normal Day</span>
+              </div>
+              <div class="kpi-main">
+                <span id="kpiModeName" class="kpi-num">--</span>
+                <span id="kpiModeDesc" class="kpi-unit">--</span>
+              </div>
+              <div class="kpi-foot-split">
+                <div>
+                  <div class="mini-k">Next Solar ☀️</div>
+                  <div id="kpiNextSolar" class="mini-v mono-xs">--</div>
+                </div>
+                <div>
+                  <div class="mini-k">Next SBU 🔋</div>
+                  <div id="kpiNextSbu" class="mini-v mono-xs">--</div>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <!-- Overview Bottom Split: Live Mini Chart + Recent Events -->
+          <div class="grid-2-1">
+            <div class="card">
+              <div class="card-header">
+                <div>
+                  <h3 class="card-title">Today's Power &amp; Battery Curve</h3>
+                  <p class="card-sub" id="ovChartSub">Auto-backfilled 5-min series from SQLite + Eybond Cloud</p>
+                </div>
+                <button class="btn btn-outline btn-sm" data-goto="analytics">Full Analytics →</button>
+              </div>
+              <div class="chart-box chart-sm">
+                <canvas id="chartOverview"></canvas>
+              </div>
+            </div>
+
+            <div class="card">
+              <div class="card-header">
+                <div>
+                  <h3 class="card-title">Recent Automation Events</h3>
+                  <p class="card-sub">Persistent audit trail</p>
+                </div>
+                <button class="btn btn-outline btn-sm" data-goto="logs">All Logs →</button>
+              </div>
+              <div id="overviewEvents" class="event-list">
+                <div class="empty-state">Loading recent events...</div>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <!-- =========================================================
+             VIEW 2: ANALYTICS & CHARTS
+        ========================================================== -->
+        <section id="view-analytics" class="view">
+          <div class="toolbar-card card">
+            <div class="toolbar-left">
+              <button id="btnPrevDay" class="btn btn-outline btn-sm" title="Previous Day">◀</button>
+              <input id="historyDate" type="date" class="input-date" value="{{ today_date }}" />
+              <button id="btnNextDay" class="btn btn-outline btn-sm" title="Next Day">▶</button>
+              <button id="btnToday" class="btn btn-outline btn-sm">Today</button>
+              <button id="btnSyncCloudDay" class="btn btn-primary btn-sm">☁️ Sync Cloud History</button>
+            </div>
+            <div class="toolbar-right">
+              <span id="historySourceTag" class="badge badge-neutral">0 samples</span>
+              <a id="btnExportTelemetry" href="/api/export/csv?type=telemetry&date={{ today_date }}" class="btn btn-outline btn-sm">⬇️ Export CSV</a>
+            </div>
+          </div>
+
+          <!-- Daily Summary Infographic Strip -->
+          <div class="stat-ribbon">
+            <div class="ribbon-item">
+              <span class="ribbon-k">Solar Yield</span>
+              <span id="anSolarKwh" class="ribbon-v c-pv">-- kWh</span>
+            </div>
+            <div class="ribbon-item">
+              <span class="ribbon-k">Peak Solar PV</span>
+              <span id="anPeakPv" class="ribbon-v c-pv">-- W</span>
+            </div>
+            <div class="ribbon-item">
+              <span class="ribbon-k">Peak Home Load</span>
+              <span id="anPeakLoad" class="ribbon-v c-load">-- W</span>
+            </div>
+            <div class="ribbon-item">
+              <span class="ribbon-k">Temp Range (Reg 4557)</span>
+              <span id="anTempRange" class="ribbon-v c-temp">-- °C</span>
+            </div>
+            <div class="ribbon-item">
+              <span class="ribbon-k">Battery SOC Range</span>
+              <span id="anSocRange" class="ribbon-v c-batt">--%</span>
+            </div>
+            <div class="ribbon-item">
+              <span class="ribbon-k">Battery Voltage Range</span>
+              <span id="anVoltRange" class="ribbon-v c-batt">-- V</span>
+            </div>
+          </div>
+
+          <!-- 4 Interactive Charts -->
+          <div class="grid-2">
+            <div class="card">
+              <div class="card-header">
+                <div>
+                  <h3 class="card-title">24h Solar PV vs Home Load (W)</h3>
+                  <p class="card-sub">Generation &amp; consumption power profile</p>
+                </div>
+              </div>
+              <div class="chart-box">
+                <canvas id="chartPower"></canvas>
+              </div>
+            </div>
+
+            <div class="card">
+              <div class="card-header">
+                <div>
+                  <h3 class="card-title">24h Battery SOC (%) &amp; Voltage (V)</h3>
+                  <p class="card-sub">Includes 44.0V Smart Guard &amp; 43.0V Hardware Comeback lines</p>
+                </div>
+              </div>
+              <div class="chart-box">
+                <canvas id="chartBattery"></canvas>
+              </div>
+            </div>
+
+            <div class="card">
+              <div class="card-header">
+                <div>
+                  <h3 class="card-title">24h Inverter Temp (°C) &amp; Grid Voltage (V)</h3>
+                  <p class="card-sub">Reg 4557 live thermal curve (Warn 75°C / Crit 85°C) &amp; mains stability</p>
+                </div>
+              </div>
+              <div class="chart-box">
+                <canvas id="chartThermalGrid"></canvas>
+              </div>
+            </div>
+
+            <div class="card">
+              <div class="card-header">
+                <div>
+                  <h3 class="card-title">Multi-Day Solar Yield (kWh) &amp; Peak Temp (°C)</h3>
+                  <p class="card-sub">Persisted daily summaries across recorded dates</p>
+                </div>
+              </div>
+              <div class="chart-box">
+                <canvas id="chartMultiDay"></canvas>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <!-- =========================================================
+             VIEW 3: AUTOMATION & CONTROLS
+        ========================================================== -->
+        <section id="view-controls" class="view">
+          <!-- Manual Command Center -->
+          <div class="card">
+            <div class="card-header">
+              <div>
+                <h2 class="card-title">Manual Inverter Override &amp; Command Center</h2>
+                <p class="card-sub">Send signed real-time commands to PowMr POW-HVM6.2M-48V-N via ShineMonitor API</p>
+              </div>
+              <label class="toggle-inline">
+                <input type="checkbox" id="chkForceBilling" />
+                <span>Force Solar (Bypass Billing Days 24–26)</span>
+              </label>
+            </div>
+
+            <div class="ctrl-btn-grid">
+              <button class="ctrl-btn ctrl-solar" data-action="set-solar">
+                <span class="ctrl-ico">☀️</span>
+                <span class="ctrl-name">Switch to SOLAR First</span>
+                <span class="ctrl-desc">Output Source Priority = 1</span>
+              </button>
+              <button class="ctrl-btn ctrl-sbu" data-action="set-sbu">
+                <span class="ctrl-ico">🔋</span>
+                <span class="ctrl-name">Switch to SBU Mode</span>
+                <span class="ctrl-desc">Output Source Priority = 2</span>
+              </button>
+              <button class="ctrl-btn ctrl-read" data-action="read-status">
+                <span class="ctrl-ico">📊</span>
+                <span class="ctrl-name">Query Active Priority</span>
+                <span class="ctrl-desc">Read Output Source Priority</span>
+              </button>
+              <button class="ctrl-btn ctrl-sync" id="btnCtrlTelemetry">
+                <span class="ctrl-ico">📡</span>
+                <span class="ctrl-name">Poll Live Telemetry</span>
+                <span class="ctrl-desc">Cloud + Modbus Reg 4557/4517</span>
+              </button>
+              <button class="ctrl-btn ctrl-auth" id="btnCtrlAuthTest">
+                <span class="ctrl-ico">🔐</span>
+                <span class="ctrl-name">Test / Refresh Auth</span>
+                <span class="ctrl-desc">Dynamic SHA-1 Session</span>
+              </button>
+            </div>
+
+            <div id="cmdOutputBox" class="cmd-output hidden">
+              <div class="cmd-output-head">
+                <span id="cmdOutputTitle">Command Output</span>
+                <button id="btnClearCmd" class="btn-link">Clear</button>
+              </div>
+              <pre id="cmdOutputPre"></pre>
+            </div>
+          </div>
+
+          <!-- 24-Hour Schedule Timeline Infographic -->
+          <div class="card">
+            <div class="card-header">
+              <div>
+                <h3 class="card-title">24-Hour Automation Schedule Timeline ({{ timezone_name }})</h3>
+                <p class="card-sub">Automatic billing-period gate shifts morning Solar start from 04:00 → 10:00 on days 24–26</p>
+              </div>
+              <span id="timelineStatusBadge" class="badge badge-success">Normal Schedule Active</span>
+            </div>
+
+            <div class="timeline-block">
+              <div class="timeline-row">
+                <div class="tl-label">
+                  <strong>Normal Days</strong>
+                  <span>Days 1–23, 27–31</span>
+                </div>
+                <div class="tl-bar">
+                  <div class="tl-seg seg-sbu" style="left:0%;width:16.66%" title="00:00 - 04:00 SBU">SBU</div>
+                  <div class="tl-seg seg-solar" style="left:16.66%;width:60.42%" title="04:00 - 18:30 SOLAR First">☀️ SOLAR FIRST (04:00 – 18:30)</div>
+                  <div class="tl-seg seg-sbu" style="left:77.08%;width:22.92%" title="18:30 - 24:00 SBU + Summary">🔋 SBU (18:30)</div>
+                  <div class="tl-now-marker" id="tlMarkerNormal"></div>
+                </div>
+              </div>
+
+              <div class="timeline-row">
+                <div class="tl-label">
+                  <strong>Billing Days</strong>
+                  <span>Days 24, 25, 26</span>
+                </div>
+                <div class="tl-bar">
+                  <div class="tl-seg seg-sbu" style="left:0%;width:41.66%" title="00:00 - 10:00 SBU">🔋 SBU EXTENDED (00:00 – 10:00)</div>
+                  <div class="tl-seg seg-billing" style="left:41.66%;width:35.42%" title="10:00 - 18:30 Late Solar">☀️ LATE SOLAR (10:00 – 18:30)</div>
+                  <div class="tl-seg seg-sbu" style="left:77.08%;width:22.92%" title="18:30 - 24:00 SBU + Summary">🔋 SBU (18:30)</div>
+                  <div class="tl-now-marker" id="tlMarkerBilling"></div>
+                </div>
+              </div>
+
+              <div class="tl-axis">
+                <span>00:00</span><span>04:00</span><span>08:00</span><span>10:00</span><span>12:00</span><span>16:00</span><span>18:30</span><span>22:00</span><span>24:00</span>
+              </div>
+            </div>
+          </div>
+
+          <!-- Jobs & Safety Guards Split -->
+          <div class="grid-2">
+            <div class="card">
+              <div class="card-header">
+                <h3 class="card-title">APScheduler Active Jobs</h3>
+                <span id="schedAlivePill" class="badge badge-success">Thread Alive</span>
+              </div>
+              <div class="table-wrap">
+                <table class="data-table">
+                  <thead>
+                    <tr>
+                      <th>Job</th>
+                      <th>Next Run</th>
+                      <th>Countdown</th>
+                    </tr>
+                  </thead>
+                  <tbody id="jobsTableBody">
+                    <tr><td colspan="3" class="empty-cell">Loading jobs...</td></tr>
+                  </tbody>
+                </table>
+              </div>
+            </div>
+
+            <div class="card">
+              <div class="card-header">
+                <h3 class="card-title">Active Safety Guards &amp; LINE Alerts</h3>
+                <span class="badge badge-cyan">Poll: 5m</span>
+              </div>
+              <div id="guardsMatrix" class="kv-grid">
+                <div class="empty-state">Loading guard configuration...</div>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <!-- =========================================================
+             VIEW 4: HARDWARE & MODBUS INSPECTOR
+        ========================================================== -->
+        <section id="view-hardware" class="view">
+          <div class="toolbar-card card">
+            <div class="toolbar-left">
+              <div class="tab-group">
+                <button class="subtab active" data-hwtab="params">All Parameters <span id="cntParams" class="pill-cnt">--</span></button>
+                <button class="subtab" data-hwtab="controls">Controllable Settings <span id="cntControls" class="pill-cnt">--</span></button>
+                <button class="subtab" data-hwtab="modbus">Raw Modbus (4501–4561) <span id="cntModbus" class="pill-cnt">--</span></button>
+              </div>
+            </div>
+            <div class="toolbar-right">
+              <input type="search" id="hwSearch" class="input-search" placeholder="Filter parameter, register, setting..." />
+              <button id="btnRefreshHw" class="btn btn-primary btn-sm">↻ Fetch Live Snapshot</button>
+            </div>
+          </div>
+
+          <div id="hwMetaStrip" class="hw-meta-strip card">
+            <span><strong>Model:</strong> PowMr POW-HVM6.2M-48V-N (6.2kW / 48V)</span>
+            <span id="hwMetaSn"><strong>SN:</strong> --</span>
+            <span id="hwMetaPn"><strong>PN:</strong> --</span>
+            <span id="hwMetaDev"><strong>DEVCODE:</strong> -- • <strong>ADDR:</strong> --</span>
+            <span id="hwMetaTs"><strong>Snapshot:</strong> --</span>
+          </div>
+
+          <!-- Sub-tab 1: Categorized Parameters -->
+          <div id="hwPanelParams" class="hw-panel active">
+            <div id="hwCategoriesGrid" class="hw-cat-grid">
+              <div class="card empty-state">Click "Fetch Live Snapshot" or wait a moment for hardware data...</div>
+            </div>
+          </div>
+
+          <!-- Sub-tab 2: Controllable Settings -->
+          <div id="hwPanelControls" class="hw-panel">
+            <div class="card">
+              <div class="card-header">
+                <div>
+                  <h3 class="card-title">31 Remotely Controllable Inverter Parameters (ctrlDevice)</h3>
+                  <p class="card-sub">Read-only schema discovered from queryDeviceCtrlField</p>
+                </div>
+              </div>
+              <div class="table-wrap">
+                <table class="data-table">
+                  <thead>
+                    <tr>
+                      <th>Parameter ID</th>
+                      <th>Setting Name</th>
+                      <th>Options</th>
+                      <th>Allowed Values / Range</th>
+                    </tr>
+                  </thead>
+                  <tbody id="hwControlsBody">
+                    <tr><td colspan="4" class="empty-cell">Loading controllable fields...</td></tr>
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          </div>
+
+          <!-- Sub-tab 3: Raw Modbus Registers -->
+          <div id="hwPanelModbus" class="hw-panel">
+            <div class="card">
+              <div class="card-header">
+                <div>
+                  <h3 class="card-title">Raw Modbus Holding Registers (4501 – 4561)</h3>
+                  <p class="card-sub">Decoded live from queryDeviceLastRawData — Reg 4557 = Inverter Temp °C, Reg 4517 = DC Bus V</p>
+                </div>
+              </div>
+              <div class="table-wrap">
+                <table class="data-table">
+                  <thead>
+                    <tr>
+                      <th>Register</th>
+                      <th>Hex</th>
+                      <th>Decimal</th>
+                      <th>Decoded Function</th>
+                      <th>Unit / Scale</th>
+                    </tr>
+                  </thead>
+                  <tbody id="hwModbusBody">
+                    <tr><td colspan="5" class="empty-cell">Loading raw Modbus registers...</td></tr>
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <!-- =========================================================
+             VIEW 5: ACTIVITY & AUDIT LOGS
+        ========================================================== -->
+        <section id="view-logs" class="view">
+          <div class="toolbar-card card">
+            <div class="toolbar-left">
+              <select id="logFilterStatus" class="input-select">
+                <option value="">All Statuses</option>
+                <option value="success">Success</option>
+                <option value="failure">Failure / Alert</option>
+                <option value="skipped">Skipped</option>
+              </select>
+              <select id="logFilterAction" class="input-select">
+                <option value="">All Actions</option>
+                <option value="set-solar">set-solar</option>
+                <option value="set-sbu">set-sbu</option>
+                <option value="read-status">read-status</option>
+                <option value="temp-alert">temp-alert</option>
+                <option value="grid-alert">grid-alert</option>
+                <option value="fault-alert">fault-alert</option>
+                <option value="warning-alert">warning-alert</option>
+              </select>
+              <input type="search" id="logSearch" class="input-search" placeholder="Search log messages..." />
+              <button id="btnRefreshLogs" class="btn btn-primary btn-sm">↻ Refresh</button>
+            </div>
+            <div class="toolbar-right">
+              <span id="logCountBadge" class="badge badge-neutral">0 rows</span>
+              <a href="/api/export/csv?type=logs" class="btn btn-outline btn-sm">⬇️ Export Logs CSV</a>
+            </div>
+          </div>
+
+          <div class="card">
+            <div class="table-wrap">
+              <table class="data-table">
+                <thead>
+                  <tr>
+                    <th>Timestamp</th>
+                    <th>Action</th>
+                    <th>Trigger</th>
+                    <th>Status</th>
+                    <th>Details</th>
+                  </tr>
+                </thead>
+                <tbody id="logsTableBody">
+                  <tr><td colspan="5" class="empty-cell">Loading activity logs...</td></tr>
+                </tbody>
+              </table>
+            </div>
+          </div>
+        </section>
+
+        <!-- =========================================================
+             VIEW 6: PLATFORM HEALTH, FREE DB & CONCERNS
+        ========================================================== -->
+        <section id="view-health" class="view">
+          <div class="grid-2">
+            <!-- Runtime & Keep-Alive -->
+            <div class="card">
+              <div class="card-header">
+                <h3 class="card-title">Render Runtime &amp; Keep-Alive Diagnostics</h3>
+                <span class="badge badge-success">FREE Tier</span>
+              </div>
+              <div id="healthRuntimeGrid" class="kv-grid">
+                <div class="empty-state">Loading runtime metrics...</div>
+              </div>
+            </div>
+
+            <!-- Zero-Cost Database Engine -->
+            <div class="card">
+              <div class="card-header">
+                <h3 class="card-title">Zero-Cost Database Persistence</h3>
+                <span id="healthDbBadge" class="badge badge-cyan">SQLite</span>
+              </div>
+              <div id="healthDbGrid" class="kv-grid">
+                <div class="empty-state">Loading database stats...</div>
+              </div>
+              <div class="info-callout">
+                <strong>💡 $0/month Permanent Storage Upgrade (Optional):</strong>
+                Local SQLite + automatic Eybond Cloud backfill already preserves your daily charts for free.
+                Want permanent multi-year temperature (Reg 4557) &amp; audit logs across Render redeploys at <strong>$0/month</strong>?
+                Create a free PostgreSQL database on <strong>Neon.tech</strong> (0.5 GB free forever) or <strong>Supabase</strong> and paste its connection string into Render Environment as <code>DATABASE_URL</code>. This app switches to PostgreSQL automatically!
+              </div>
+            </div>
+          </div>
+
+          <!-- Hardware & Thermal Concerns Tracker -->
+          <div class="card">
+            <div class="card-header">
+              <div>
+                <h3 class="card-title">Tracked Hardware, Thermal &amp; Safety Concerns</h3>
+                <p class="card-sub">Synchronized with <code>docs/CONCERNS_AND_ACTION_ITEMS.md</code> in your repository</p>
+              </div>
+              <span class="badge badge-amber">Action Checklist</span>
+            </div>
+
+            <div class="concerns-grid">
+              <div class="concern-card concern-high">
+                <div class="concern-head">
+                  <span class="badge badge-danger">HIGH PRIORITY</span>
+                  <span class="concern-title">🌡️ Midday Inverter Heat (88–89°C for 2–3 hrs)</span>
+                </div>
+                <p class="concern-desc">
+                  During ~3.9 kW midday solar peak, Reg 4557 reaches <strong>88–89°C</strong> (Error 02 thermal trip occurs around ~95–100°C). Sustaining &gt;85°C daily shortens capacitor &amp; MOSFET lifespan.
+                </p>
+                <ol class="action-steps">
+                  <li><strong>Clean dust mesh filters</strong> on inverter side/bottom intake vents (canned air / soft brush).</li>
+                  <li><strong>Verify both cooling fans</strong> spin freely at full speed during midday PV load.</li>
+                  <li><strong>Ensure ≥20 cm side / ≥50 cm top-bottom clearance</strong>, out of direct sunlight in a ventilated spot.</li>
+                  <li><strong>Add a cheap (~฿150–300) external fan</strong> blowing upward across the bottom/side intake during 11:00–15:00 (often drops temp 10–18°C!).</li>
+                  <li><strong>Enable "Over Temperature Auto Restart"</strong> in SmartESS so a thermal trip recovers automatically.</li>
+                  <li><strong>Cross-check LED screen temp</strong> at peak sun to confirm sensor alignment with Reg 4557.</li>
+                </ol>
+              </div>
+
+              <div class="concern-card concern-med">
+                <div class="concern-head">
+                  <span class="badge badge-amber">RECOMMENDED</span>
+                  <span class="concern-title">⚙️ SmartESS Inverter Protection Settings</span>
+                </div>
+                <p class="concern-desc">
+                  Your SmartESS screenshot showed three protection toggles currently set to <code>Prohibited</code>:
+                </p>
+                <ul class="action-steps">
+                  <li><strong>Transfer To Bypass Overload</strong> → Recommended <strong>Enable</strong> (seamless grid fallback on appliance surge).</li>
+                  <li><strong>Overload Auto Restart</strong> → Recommended <strong>Enable</strong> (auto-recovers after surge trips).</li>
+                  <li><strong>Over Temperature Auto Restart</strong> → Recommended <strong>Enable</strong> (auto-recovers after thermal cooldown).</li>
+                </ul>
+              </div>
+
+              <div class="concern-card concern-low">
+                <div class="concern-head">
+                  <span class="badge badge-cyan">MONITORING</span>
+                  <span class="concern-title">🔋 Overnight Battery Standby Drain &amp; Linear SOC</span>
+                </div>
+                <p class="concern-desc">
+                  With <code>Charger Source Priority = Solar only</code>, inverter self-consumption (~40–50W) slowly drops battery overnight (e.g., 47.1V / 69% → 44.8V / 46%).
+                </p>
+                <ul class="action-steps">
+                  <li>Voltage maps linearly to SOC: <code>44.8V ≈ 46%</code>, <code>44.0V ≈ 38%</code>, <code>43.0V ≈ 28%</code>.</li>
+                  <li>Smart Battery Guard (<code>44.0V / 25%</code>) safely switches SBU → SOLAR above the hardware <code>43.0V</code> comeback point.</li>
+                  <li>Lower <code>BATTERY_MIN_VOLTAGE</code> to <code>43.5</code> in Render Environment if you want slightly deeper SBU discharge.</li>
+                </ul>
+              </div>
+            </div>
+          </div>
+        </section>
+      </main>
+    </div>
+  </div>
+
+  <!-- Optional API Key Modal -->
+  <div id="apiKeyModal" class="modal-backdrop hidden">
+    <div class="modal-card">
+      <h3>Configure API Key</h3>
+      <p class="card-sub">Required for manual override actions when <code>API_KEY</code> is enabled on Render.</p>
+      <input type="password" id="apiKeyInput" class="input-text" placeholder="Enter X-API-Key..." />
+      <div class="modal-actions">
+        <button id="btnCancelKey" class="btn btn-outline btn-sm">Cancel</button>
+        <button id="btnSaveKey" class="btn btn-primary btn-sm">Save Key</button>
+      </div>
+    </div>
+  </div>
+</body>
+</html>

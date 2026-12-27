@@ -767,6 +767,247 @@ def fetch_ctrl_fields() -> dict:
     }
 
 
+MODBUS_REGISTER_LABELS = {
+    4501: ("Working State", "enum"),
+    4502: ("AC Input Voltage", "V (/10)"),
+    4503: ("AC Input Frequency", "Hz (/10)"),
+    4504: ("PV Input Voltage", "V (/10)"),
+    4505: ("PV Input Power", "W"),
+    4506: ("Battery Voltage", "V (/10)"),
+    4507: ("Battery Capacity (SOC)", "%"),
+    4508: ("Battery Charge Current", "A"),
+    4509: ("Battery Discharge Current", "A"),
+    4510: ("AC Output Voltage", "V (/10)"),
+    4511: ("AC Output Frequency", "Hz (/10)"),
+    4512: ("Output Apparent Power", "VA"),
+    4513: ("Output Active Power", "W"),
+    4514: ("AC Output Load %", "%"),
+    4515: ("AC Output Load % (Sec)", "%"),
+    4516: ("Machine Type / Flags", "flags"),
+    4517: ("Internal DC Bus Voltage", "V"),
+    4518: ("Main CPU Firmware", "ver"),
+    4519: ("Secondary CPU Firmware", "ver"),
+    4520: ("Battery Class", "enum"),
+    4521: ("Nominal Apparent Power", "VA"),
+    4522: ("Nominal Active Power", "W"),
+    4523: ("Nominal AC Voltage", "V"),
+    4524: ("Nominal AC Current", "A"),
+    4525: ("Rated Battery Voltage", "V (/10)"),
+    4526: ("Nominal Output Voltage", "V"),
+    4527: ("Nominal Output Frequency", "Hz (/10)"),
+    4528: ("Nominal Output Current", "A"),
+    4529: ("Fault / Warning Code (Hi)", "code"),
+    4530: ("Fault / Error Code", "code"),
+    4535: ("Settings Bitmask (4535)", "bitmask"),
+    4536: ("Charger Source Priority", "enum"),
+    4537: ("Output Source Priority", "enum"),
+    4538: ("AC Input Range", "enum"),
+    4539: ("Battery Type", "enum"),
+    4540: ("Target Output Frequency", "enum"),
+    4541: ("Max Total Charge Current", "A"),
+    4542: ("Target Output Voltage", "V"),
+    4543: ("Max Utility Charge Current", "A"),
+    4544: ("Comeback Utility Voltage (SBU)", "V (/10)"),
+    4545: ("Comeback Battery Voltage (SBU)", "V (/10)"),
+    4546: ("Bulk Charging Voltage", "V (/10)"),
+    4547: ("Floating Charging Voltage", "V (/10)"),
+    4548: ("Low Battery Cut-off Voltage", "V (/10)"),
+    4549: ("Battery Equalization Voltage", "V (/10)"),
+    4550: ("Battery Equalized Time", "min"),
+    4551: ("Battery Equalized Timeout", "min"),
+    4552: ("Battery Equalization Interval", "day"),
+    4553: ("Operational Status Bitmask", "bitmask"),
+    4554: ("PV / Charging Status Flag", "enum"),
+    4555: ("Internal State / Counter", "raw"),
+    4556: ("Daily Energy / Counter", "raw"),
+    4557: ("Inverter Temperature Sensor", "°C"),
+    4558: ("Cumulative Energy / Aux", "raw"),
+}
+
+
+def fetch_day_history(date_str: str = None, tz_name: str = None) -> dict:
+    """
+    Fetches full 5-minute time-series history for any date (YYYY-MM-DD) from Eybond Cloud
+    via queryDeviceDataOneDay and calculates integrated Solar kWh.
+    Used for commercial analytics charts and automatic DB backfill on cold deploys.
+    """
+    tz_name = tz_name or _env("TIMEZONE", DEFAULT_TIMEZONE)
+    try:
+        tz = pytz.timezone(tz_name)
+    except Exception:
+        tz = pytz.UTC
+    date_str = date_str or datetime.now(tz).strftime("%Y-%m-%d")
+    dp = _dev_params()
+
+    res = call_raw_action("queryDeviceDataOneDay", f"{dp}&date={date_str}", timeout=25)
+    if not res.get("success") or not isinstance(res.get("data"), dict):
+        if res.get("err") == 12:
+            return {"success": True, "date": date_str, "records": [], "solar_kwh": 0.0, "source": "no_records"}
+        return {"success": False, "date": date_str, "records": [], "error": res.get("error") or res.get("desc")}
+
+    titles = res["data"].get("title") or []
+    rows = res["data"].get("row") or []
+
+    # Map column title -> first matching index
+    col_map = {}
+    for idx, t in enumerate(titles):
+        t_name = str(t.get("title", "") if isinstance(t, dict) else t).strip().lower()
+        if t_name not in col_map:
+            col_map[t_name] = idx
+
+    def _get_col(fields, *candidates):
+        for c in candidates:
+            idx = col_map.get(c)
+            if idx is not None and idx < len(fields):
+                return str(fields[idx]).strip()
+        return None
+
+    records = []
+    total_wh = 0.0
+    prev_ts = None
+    prev_w = None
+
+    for row in rows:
+        fields = row.get("field") if isinstance(row, dict) else row
+        if not isinstance(fields, list):
+            continue
+        ts_str = _get_col(fields, "timestamp", "time", "date")
+        if not ts_str or len(ts_str) < 10:
+            continue
+        ts_str = ts_str[:19]
+
+        pv_w = _to_float(_get_col(fields, "pv input power"), 0.0)
+        grid_v = _to_float(_get_col(fields, "ac input voltage"), 0.0)
+        rec = {
+            "timestamp": ts_str,
+            "battery_soc": _to_int(_get_col(fields, "battery capacity")),
+            "battery_voltage": _to_float(_get_col(fields, "battery voltage")),
+            "battery_charge_current": _to_float(_get_col(fields, "battery charging current"), 0.0),
+            "battery_discharge_current": _to_float(_get_col(fields, "battery discharge current"), 0.0),
+            "pv_power": pv_w,
+            "pv_voltage": _to_float(_get_col(fields, "pv input voltage"), 0.0),
+            "load_power": _to_float(_get_col(fields, "output active power")),
+            "load_apparent_power": _to_float(_get_col(fields, "output apparent power")),
+            "load_percent": _to_int(_get_col(fields, "ac output load")),
+            "grid_voltage": grid_v,
+            "grid_frequency": _to_float(_get_col(fields, "ac input frequency"), 0.0),
+            "grid_online": bool(grid_v is not None and grid_v >= 150.0),
+            "output_voltage": _to_float(_get_col(fields, "output voltage")),
+            "working_state": _get_col(fields, "working state") or "",
+            "output_priority": (_get_col(fields, "output source priority") or "").upper(),
+        }
+        records.append(rec)
+
+        cur_ts = None
+        try:
+            cur_ts = datetime.strptime(ts_str, "%Y-%m-%d %H:%M:%S")
+        except Exception:
+            pass
+        if prev_ts is not None and cur_ts is not None:
+            dt_h = abs((cur_ts - prev_ts).total_seconds()) / 3600.0
+            if 0 < dt_h <= 1.0:
+                total_wh += ((prev_w + pv_w) / 2.0) * dt_h
+        elif prev_w is not None:
+            total_wh += ((prev_w + pv_w) / 2.0) * (5.0 / 60.0)
+        prev_ts = cur_ts
+        prev_w = pv_w
+
+    return {
+        "success": True,
+        "date": date_str,
+        "count": len(records),
+        "solar_kwh": round(total_wh / 1000.0, 2),
+        "records": records,
+    }
+
+
+def fetch_all_hardware_snapshot() -> dict:
+    """
+    Returns ALL 60 categorized cloud parameters (queryDeviceLastData) + decoded hidden
+    Modbus registers (4501..4561 including Reg 4557 Inverter Temp °C & Reg 4517 DC Bus V)
+    for the commercial Hardware Parameters & Modbus Inspector page.
+    """
+    dp = _dev_params()
+    last_res = call_raw_action("queryDeviceLastData", dp, timeout=15)
+    raw_regs_res = fetch_raw_registers()
+
+    categories = {
+        "Thermal & Internal (Raw Modbus)": [],
+        "Battery": [],
+        "Solar PV": [],
+        "AC Output & Load": [],
+        "Grid / AC Input": [],
+        "Hardware Specs & Identity": [],
+        "Inverter Settings & Flags": [],
+    }
+
+    if raw_regs_res.get("success"):
+        if raw_regs_res.get("inverter_temp_c") is not None:
+            categories["Thermal & Internal (Raw Modbus)"].append({
+                "name": "Inverter Temperature (Reg 4557)",
+                "val": str(raw_regs_res["inverter_temp_c"]),
+                "unit": "°C",
+            })
+        if raw_regs_res.get("bus_voltage") is not None:
+            categories["Thermal & Internal (Raw Modbus)"].append({
+                "name": "Internal DC Bus Voltage (Reg 4517)",
+                "val": f"{raw_regs_res['bus_voltage']:.0f}",
+                "unit": "V",
+            })
+
+    flat_params = []
+    if last_res.get("success") and isinstance(last_res.get("data"), list):
+        for item in last_res["data"]:
+            if not isinstance(item, dict):
+                continue
+            title = str(item.get("title", "")).strip()
+            val = str(item.get("val", "")).strip()
+            unit = str(item.get("unit", "")).strip()
+            if not title or title == "id":
+                continue
+            entry = {"name": title, "val": val, "unit": unit}
+            flat_params.append(entry)
+            tl = title.lower()
+
+            if any(k in tl for k in ("nominal", "nonimal", "rated", "cpu", "machine", "battery piece", "timestamp")):
+                categories["Hardware Specs & Identity"].append(entry)
+            elif any(k in tl for k in ("pv ",)):
+                categories["Solar PV"].append(entry)
+            elif any(k in tl for k in ("ac input", "mains")):
+                categories["Grid / AC Input"].append(entry)
+            elif any(k in tl for k in ("output active", "output apparent", "ac output load", "load status", "output voltage", "output frequency")):
+                categories["AC Output & Load"].append(entry)
+            elif any(k in tl for k in ("bulk", "floating", "cut-off", "comeback", "equaliz", "max total", "max utility", "battery type", "priority", "buzzer", "backlight", "restart", "beep", "bypass", "power saving", "record fault", "return to default")):
+                categories["Inverter Settings & Flags"].append(entry)
+            elif "battery" in tl:
+                categories["Battery"].append(entry)
+            else:
+                categories["Thermal & Internal (Raw Modbus)"].append(entry)
+
+    modbus_table = []
+    if raw_regs_res.get("success"):
+        for reg_addr, reg_val in sorted((raw_regs_res.get("regs") or {}).items()):
+            label, unit = MODBUS_REGISTER_LABELS.get(reg_addr, ("Internal / Vendor Register", "raw"))
+            modbus_table.append({
+                "register": reg_addr,
+                "hex": f"0x{reg_val:04X}",
+                "dec": reg_val,
+                "label": label,
+                "unit": unit,
+            })
+
+    return {
+        "success": bool(last_res.get("success") or raw_regs_res.get("success")),
+        "device": get_device_config(),
+        "model": "PowMr POW-HVM6.2M-48V-N",
+        "timestamp": raw_regs_res.get("gts"),
+        "param_count": len(flat_params),
+        "categories": categories,
+        "modbus_count": len(modbus_table),
+        "modbus_registers": modbus_table,
+    }
+
+
 def discover_device_capabilities() -> dict:
     """Read-only probe of live telemetry, raw sensor tables, control fields, plants, daily kWh, and warnings."""
     dev = get_device_config()

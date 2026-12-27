@@ -48,9 +48,13 @@ services:
       - key: TEMP_ALERT_ENABLED
         value: "true"
       - key: TEMP_WARNING_C
-        value: "55"
+        value: "75"
+      - key: TEMP_CRITICAL_C
+        value: "85"
       - key: TEMP_COOLDOWN_MIN
         value: "30"
+      - key: DATABASE_URL
+        sync: false
       - key: SHINEMONITOR_COMPANY_KEY
         value: "bnrl_frRFjEz8Mkn"
       - key: SHINEMONITOR_BASE_URL
