@@ -360,13 +360,83 @@ def parse_priority_mode(data):
     return parse_priority_value(raw_val)
 
 
+def _escape_html(text: str) -> str:
+    return (
+        str(text)
+        .replace("&", "&amp;")
+        .replace("<", "&lt;")
+        .replace(">", "&gt;")
+    )
+
+
+def get_notification_status() -> dict:
+    """Returns non-sensitive notification channel configuration for dashboard diagnostics."""
+    tg_ok = bool(_env("TELEGRAM_BOT_TOKEN") and _env("TELEGRAM_CHAT_ID"))
+    line_ok = bool(_env("LINE_CHANNEL_ACCESS_TOKEN") and _env("LINE_USER_ID"))
+    line_crit_only = _env("LINE_CRITICAL_ONLY", "false").lower() in ("true", "1", "yes")
+    if tg_ok and line_ok:
+        primary = "Telegram (Unlimited) + LINE" + (" (Critical Only)" if line_crit_only else "")
+    elif tg_ok:
+        primary = "Telegram Bot API (Unlimited Free)"
+    elif line_ok:
+        primary = "LINE Messaging API (200-300/mo Free)"
+    else:
+        primary = "Unconfigured"
+    return {
+        "telegram_configured": tg_ok,
+        "line_configured": line_ok,
+        "line_critical_only": line_crit_only,
+        "primary_channel": primary,
+    }
+
+
+def send_telegram_message(message: str, parse_mode: str = "HTML", silent: bool = False) -> bool:
+    """Sends a free, unlimited push notification via Telegram Bot API."""
+    bot_token = _env("TELEGRAM_BOT_TOKEN")
+    chat_ids_raw = _env("TELEGRAM_CHAT_ID")
+    if not bot_token or not chat_ids_raw:
+        return False
+
+    chat_ids = [c.strip() for c in chat_ids_raw.split(",") if c.strip()]
+    if not chat_ids:
+        return False
+
+    url = f"https://api.telegram.org/bot{bot_token}/sendMessage"
+    any_ok = False
+    for cid in chat_ids:
+        payload = {
+            "chat_id": cid,
+            "text": message[:4000],
+            "disable_notification": bool(silent),
+            "disable_web_page_preview": True,
+        }
+        if parse_mode:
+            payload["parse_mode"] = parse_mode
+        try:
+            r = requests.post(url, json=payload, timeout=15)
+            if r.ok and (r.json() or {}).get("ok"):
+                any_ok = True
+            else:
+                # Fallback to plain text if HTML formatting ever fails
+                if parse_mode:
+                    payload.pop("parse_mode", None)
+                    r2 = requests.post(url, json=payload, timeout=15)
+                    if r2.ok and (r2.json() or {}).get("ok"):
+                        any_ok = True
+                        continue
+                logger.error(f"Telegram API error (chat {cid}): HTTP {r.status_code} {r.text[:200]}")
+        except Exception as e:
+            logger.error(f"Telegram notification failed (chat {cid}): {e}")
+    return any_ok
+
+
 def send_line_message(message: str) -> bool:
     """Sends a text push notification to LINE Messaging API."""
     line_token = _env('LINE_CHANNEL_ACCESS_TOKEN')
     line_user_id = _env('LINE_USER_ID')
 
     if not line_token or not line_user_id:
-        logger.warning("LINE credentials missing; skipping LINE notification.")
+        logger.debug("LINE credentials missing; skipping LINE notification.")
         return False
 
     url = "https://api.line.me/v2/bot/message/push"
@@ -384,9 +454,37 @@ def send_line_message(message: str) -> bool:
         return False
 
 
+def send_notification(message: str, severity: str = "info", html_message: str = None) -> dict:
+    """
+    Multi-Channel Smart Notification Router:
+      - Telegram Bot API: Always sends (100% free & unlimited) when configured.
+      - LINE Messaging API: Respects LINE_CRITICAL_ONLY=true to preserve monthly quota
+        (only sends severity='critical' alerts to LINE while routine events go to Telegram).
+    """
+    sev = (severity or "info").strip().lower()
+    tg_configured = bool(_env("TELEGRAM_BOT_TOKEN") and _env("TELEGRAM_CHAT_ID"))
+    line_configured = bool(_env("LINE_CHANNEL_ACCESS_TOKEN") and _env("LINE_USER_ID"))
+    line_crit_only = _env("LINE_CRITICAL_ONLY", "false").lower() in ("true", "1", "yes")
+
+    results = {"severity": sev, "telegram": None, "line": None}
+
+    if tg_configured:
+        tg_text = html_message if html_message else _escape_html(message)
+        results["telegram"] = send_telegram_message(tg_text, parse_mode="HTML", silent=(sev == "info"))
+
+    if line_configured:
+        if line_crit_only and sev != "critical":
+            results["line"] = "skipped_quota_saver"
+        else:
+            results["line"] = send_line_message(message)
+
+    return results
+
+
 def send_line_debug(action_desc, status_code, response_data, is_success=True, extra_note=None):
-    """Sends detailed debug / notification message to LINE with optional daily summary."""
+    """Sends inverter task notifications via Multi-Channel Smart Router (Telegram + LINE)."""
     icon = "✅" if is_success else "❌"
+    severity = "info" if is_success else "critical"
 
     try:
         formatted_json = json.dumps(response_data, indent=2, ensure_ascii=False)
@@ -400,8 +498,19 @@ def send_line_debug(action_desc, status_code, response_data, is_success=True, ex
     parts.append("----------------------")
     parts.append(f"HTTP Status: {status_code}")
     parts.append(f"Body:\n{formatted_json}")
+    plain_msg = "\n".join(parts)
 
-    send_line_message("\n".join(parts))
+    # Clean HTML card for Telegram
+    tg_lines = [f"<b>{_escape_html(icon + ' ' + action_desc)}</b>"]
+    if extra_note:
+        tg_lines.append("")
+        tg_lines.append(_escape_html(extra_note.strip()))
+    tg_lines.append("")
+    tg_lines.append(f"<code>HTTP {status_code} | err={response_data.get('err', 'n/a') if isinstance(response_data, dict) else 'n/a'}</code>")
+    if not is_success:
+        tg_lines.append(f"<pre>{_escape_html(formatted_json[:800])}</pre>")
+
+    send_notification(plain_msg, severity=severity, html_message="\n".join(tg_lines))
 
 
 def call_raw_action(api_action: str, extra_params: str = "", timeout: int = 25) -> dict:

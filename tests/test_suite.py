@@ -224,10 +224,55 @@ class TestFlaskAppAndGuards(unittest.TestCase):
         r = self.client.get("/")
         self.assertEqual(r.status_code, 200)
         html = r.get_data(as_text=True)
-        self.assertIn("SolarOS", html)
-        self.assertIn("energyFlowSvg", html)
+        self.assertIn("HELIOS", html)
+        self.assertIn("topoBusSvg", html)
+        self.assertIn("hw-inverter.webp", html)
         self.assertIn("dashboard.css", html)
         self.assertIn("dashboard.js", html)
+
+        for img in ("hw-inverter.webp", "hw-solar.webp", "hw-battery.webp", "hw-grid.webp", "hw-home.webp"):
+            with self.client.get(f"/static/img/{img}") as ri:
+                self.assertEqual(ri.status_code, 200, f"Missing static asset {img}")
+
+    def test_economics_notifications_and_telegram_router(self):
+        r_st = self.client.get("/api/status")
+        st = r_st.get_json()
+        self.assertIn("economics", st)
+        self.assertIn("notifications", st)
+        self.assertIn("est_savings_thb", st["economics"])
+        self.assertIn("inverter_rgb_mode", st["economics"])
+
+        # Test LINE_CRITICAL_ONLY quota saver + Telegram unlimited routing
+        with patch.dict(os.environ, {
+            "TELEGRAM_BOT_TOKEN": "123:TEST",
+            "TELEGRAM_CHAT_ID": "99999",
+            "LINE_CHANNEL_ACCESS_TOKEN": "line_tok",
+            "LINE_USER_ID": "U1234",
+            "LINE_CRITICAL_ONLY": "true",
+        }), patch("inverter_control.send_telegram_message", return_value=True) as mock_tg, \
+             patch("inverter_control.send_line_message", return_value=True) as mock_ln:
+            res_info = inverter_control.send_notification("Routine switch", severity="info")
+            self.assertTrue(res_info["telegram"])
+            self.assertEqual(res_info["line"], "skipped_quota_saver")
+            self.assertEqual(mock_tg.call_count, 1)
+            self.assertEqual(mock_ln.call_count, 0)
+
+            res_crit = inverter_control.send_notification("89C OVERHEAT", severity="critical")
+            self.assertTrue(res_crit["telegram"])
+            self.assertTrue(res_crit["line"])
+            self.assertEqual(mock_ln.call_count, 1)
+
+        # Test Telegram Webhook rejects unauthorized chat IDs
+        with patch.dict(os.environ, {"TELEGRAM_CHAT_ID": "99999"}), \
+             patch("inverter_control.send_telegram_message") as mock_tg:
+            r_unauth = self.client.post("/api/telegram/webhook", json={"message": {"chat": {"id": 11111}, "text": "/status"}})
+            self.assertEqual(r_unauth.status_code, 200)
+            self.assertTrue(r_unauth.get_json().get("ignored"))
+            self.assertEqual(mock_tg.call_count, 0)
+
+            r_auth = self.client.post("/api/telegram/webhook", json={"message": {"chat": {"id": 99999}, "text": "/temp"}})
+            self.assertEqual(r_auth.status_code, 200)
+            self.assertEqual(mock_tg.call_count, 1)
 
     def test_ping_and_health_separation(self):
         before = self.app_mod.external_ping_counter
@@ -277,8 +322,8 @@ class TestFlaskAppAndGuards(unittest.TestCase):
         self.assertEqual(r_logs_csv.status_code, 200)
         self.assertIn("action,trigger_type,status", r_logs_csv.get_data(as_text=True))
 
-    @patch("inverter_control.send_line_message")
-    def test_two_tier_thermal_alert_escalation_and_cooldown(self, mock_line):
+    @patch("inverter_control.send_notification")
+    def test_two_tier_thermal_alert_escalation_and_cooldown(self, mock_notify):
         # Reset temp state
         self.app_mod.temp_stats.update({
             "alert_level": "normal",
@@ -289,29 +334,32 @@ class TestFlaskAppAndGuards(unittest.TestCase):
 
         # 1. Normal (60°C) -> no alert
         self.app_mod._evaluate_temp_alert({"inverter_temp_c": 60.0})
-        self.assertEqual(mock_line.call_count, 0)
+        self.assertEqual(mock_notify.call_count, 0)
 
         # 2. Tier-1 Warning (78°C) -> sends warning alert
         self.app_mod._evaluate_temp_alert({"inverter_temp_c": 78.0, "pv_power": 3000, "load_power": 200})
-        self.assertEqual(mock_line.call_count, 1)
-        self.assertIn("High Inverter Temperature", mock_line.call_args[0][0])
+        self.assertEqual(mock_notify.call_count, 1)
+        self.assertIn("High Inverter Temperature", mock_notify.call_args[0][0])
+        self.assertEqual(mock_notify.call_args[1]["severity"], "warning")
         self.assertEqual(self.app_mod.temp_stats["alert_level"], "warning")
 
         # 3. Escalation to Tier-2 Critical (88°C) -> immediately sends CRITICAL alert even inside cooldown!
         self.app_mod._evaluate_temp_alert({"inverter_temp_c": 88.0, "pv_power": 3900, "load_power": 200})
-        self.assertEqual(mock_line.call_count, 2)
-        self.assertIn("CRITICAL Inverter Overheat", mock_line.call_args[0][0])
+        self.assertEqual(mock_notify.call_count, 2)
+        self.assertIn("CRITICAL Inverter Overheat", mock_notify.call_args[0][0])
+        self.assertEqual(mock_notify.call_args[1]["severity"], "critical")
         self.assertEqual(self.app_mod.temp_stats["alert_level"], "critical")
 
         # 4. Cool-down recovery (65°C <= 68°C) -> sends normal recovery alert
         self.app_mod._evaluate_temp_alert({"inverter_temp_c": 65.0})
-        self.assertEqual(mock_line.call_count, 3)
-        self.assertIn("Temperature Normal", mock_line.call_args[0][0])
+        self.assertEqual(mock_notify.call_count, 3)
+        self.assertIn("Temperature Normal", mock_notify.call_args[0][0])
+        self.assertEqual(mock_notify.call_args[1]["severity"], "info")
         self.assertFalse(self.app_mod.temp_stats["overheat_active"])
 
     @patch("inverter_control.call_api")
-    @patch("inverter_control.send_line_message")
-    def test_battery_guard_debounce_and_grid_outage(self, mock_line, mock_call_api):
+    @patch("inverter_control.send_notification")
+    def test_battery_guard_debounce_and_grid_outage(self, mock_notify, mock_call_api):
         mock_call_api.return_value = {"success": True, "action": "set-solar"}
         self.app_mod.guard_state.update({
             "low_battery_streak": 0,
@@ -335,8 +383,9 @@ class TestFlaskAppAndGuards(unittest.TestCase):
         self.app_mod._evaluate_safety_guards(low_tel, {"success": True, "warnings": []})
         self.assertEqual(self.app_mod.guard_state["low_battery_streak"], 1)
         self.assertEqual(mock_call_api.call_count, 0)
-        self.assertEqual(mock_line.call_count, 1)
-        self.assertIn("Grid Outage", mock_line.call_args[0][0])
+        self.assertEqual(mock_notify.call_count, 1)
+        self.assertIn("Grid Outage", mock_notify.call_args[0][0])
+        self.assertEqual(mock_notify.call_args[1]["severity"], "critical")
 
         # 2nd consecutive low battery reading: triggers Smart Battery Guard switch to set-solar!
         low_tel_restored = dict(low_tel, grid_online=True, grid_voltage=238.0, grid_frequency=50.0)
@@ -345,7 +394,7 @@ class TestFlaskAppAndGuards(unittest.TestCase):
         self.assertEqual(mock_call_api.call_args[0][0], "set-solar")
         self.assertEqual(self.app_mod.guard_state["low_battery_streak"], 0)
         # Also fired Grid Restored alert
-        self.assertIn("Grid Power Restored", mock_line.call_args[0][0])
+        self.assertIn("Grid Power Restored", mock_notify.call_args[0][0])
 
 
 if __name__ == "__main__":

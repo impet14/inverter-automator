@@ -100,8 +100,9 @@ flowchart TD
 | ⏱️ **Zero-Delay Scheduling** | Runs via `APScheduler` in local timezone (`Asia/Bangkok`), eliminating GitHub Actions delay |
 | 🔐 **Dynamic SHA-1 Auto-Login** | Automatically logs in via SmartESS/ShineMonitor `authSource` and computes fresh SHA-1 signatures — never fails with `ERR_SIGN` |
 | 🛡️ **24/7 Keep-Alive** | UptimeRobot / cron-job.org pings `/ping` every 5–10 mins, keeping Render free tier active indefinitely |
-| 🎛️ **Commercial SolarOS SCADA UI** | Responsive 6-view SaaS dashboard (Dark Pro & Light themes) with animated SVG Energy Flow infographic, interactive Chart.js analytics, 24h Schedule Timeline, Hardware & Modbus Inspector, filterable Audit Logs, and CSV export |
-| 💾 **Zero-Cost Hybrid Database ($0/mo)** | Built-in local SQLite (WAL mode) + automatic Eybond Cloud 5-min history backfill on startup/date change + optional plug-and-play free PostgreSQL (`DATABASE_URL` via Neon.tech or Supabase) |
+| 🎛️ **HELIOS SCADA Studio UI** | Zero-emoji industrial SCADA dashboard (Obsidian Dark & Architectural Daylight themes, Executive vs. Engineer density toggle) with bespoke studio hardware renders, PowMr live RGB ring, calibrated SVG arc gauges, interactive subsystem drawer, Chart.js analytics, THB savings & CO₂ infographics, and CSV export |
+| 💾 **Zero-Cost Hybrid Database ($0/mo)** | Built-in local SQLite (WAL mode) + automatic Eybond Cloud 5-min history backfill + plug-and-play **Supabase Free PostgreSQL (500 MB forever, zero compute-hour cap)** via `DATABASE_URL` |
+| 📲 **Free Unlimited Telegram + LINE Router** | Unlimited free push notifications & optional 2-way bot commands (`/status`, `/temp`, `/solar`, `/sbu`) via **Telegram Bot API** + optional `LINE_CRITICAL_ONLY=true` mode to conserve LINE's 300/mo free quota |
 | 🌡️ **2-Tier Thermal Guard (`Reg 4557`)** | Decodes hidden PowMr `POW-HVM6.2M-48V-N` Modbus Register `4557` directly from cloud raw frames — tracks Today Min–Max °C with 4-zone gauge and 2-tier LINE alerts (**Warning ≥ 75°C**, **Critical ≥ 85°C**, **Cool-down ≤ 68°C**) |
 | 🛡️ **Smart Battery Guard** | Auto-switches SBU → Solar/Grid early if Battery SOC ≤ 25% or Voltage ≤ 44.0V (2-reading debounce + cooldown) |
 | 🚨 **Grid Outage & Fault Alerts** | Instant LINE alerts on Grid outage/restore, inverter fault state, and new hardware warnings |
@@ -186,8 +187,13 @@ You can deploy directly using Render's Blueprint or create a manual Web Service:
 | `TEMP_WARNING_C` | Tier-1 Warning inverter temperature threshold (°C) | `75` |
 | `TEMP_CRITICAL_C` | Tier-2 Critical inverter overheat threshold (°C, near ~95–100°C Error 02 trip) | `85` |
 | `TEMP_COOLDOWN_MIN` | Cooldown minutes between repeated overheat alerts | `30` |
-| `DATABASE_URL` | *(Optional, $0/mo)* Free external PostgreSQL URL (Neon.tech / Supabase) for permanent multi-year storage across Render deploys; defaults to built-in SQLite + cloud backfill | *(Optional)* |
-| `API_KEY` | *(Optional)* Protects `/api/trigger`, `/api/auth-test`, and `/api/discover` | *(Optional)* |
+| `DATABASE_URL` | *(Optional, $0/mo)* Free **Supabase PostgreSQL** pooler URI (500 MB free forever, zero compute-hour cap; auto-adds `sslmode=require`) for 20+ years of permanent Reg 4557 temp & audit logs across Render deploys | *(Optional)* |
+| `TELEGRAM_BOT_TOKEN` | *(Recommended, $0/mo Unlimited)* Telegram Bot token from `@BotFather` for unlimited free push notifications | *(Optional)* |
+| `TELEGRAM_CHAT_ID` | *(Recommended)* Your numeric Telegram Chat ID (from `@userinfobot`, comma-separated supported) | *(Optional)* |
+| `LINE_CRITICAL_ONLY` | When `true`, LINE only sends emergency alerts (`≥85°C` overheat, Grid Outage, Faults) to stay well inside LINE's 200–300/mo free cap while Telegram receives everything | `false` |
+| `ELECTRICITY_RATE_THB` | Local electricity tariff (THB/kWh) for live daily savings infographic | `4.20` |
+| `BATTERY_CAPACITY_KWH` | Nominal 48V battery bank capacity (kWh) for autonomy estimation | `5.12` |
+| `API_KEY` | *(Optional)* Protects `/api/trigger`, `/api/auth-test`, `/api/notify-test`, and `/api/discover` | *(Optional)* |
 
 ---
 

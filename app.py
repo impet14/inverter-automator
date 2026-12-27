@@ -57,6 +57,11 @@ TEMP_WARNING_C = float(os.environ.get("TEMP_WARNING_C", "75.0"))
 TEMP_CRITICAL_C = float(os.environ.get("TEMP_CRITICAL_C", "85.0"))
 TEMP_COOLDOWN_MIN = int(os.environ.get("TEMP_COOLDOWN_MIN", "30"))
 
+# Energy Economics & Sustainability (Thailand defaults)
+ELECTRICITY_RATE_THB = float(os.environ.get("ELECTRICITY_RATE_THB", "4.20"))
+CO2_FACTOR_KG_PER_KWH = float(os.environ.get("CO2_FACTOR_KG_PER_KWH", "0.4999"))
+BATTERY_CAPACITY_KWH = float(os.environ.get("BATTERY_CAPACITY_KWH", "5.12"))
+
 API_KEY = os.environ.get("API_KEY", "").strip()
 
 # --- Application & Persistence ---
@@ -303,7 +308,7 @@ def _evaluate_temp_alert(telemetry: dict):
                 f"{advice}"
             )
             logger.warning(msg)
-            inverter_control.send_line_message(msg)
+            inverter_control.send_notification(msg, severity=new_level)
             record_activity("temp-alert", "monitor", {"success": False, "error": f"[{new_level.upper()}] Inverter temp {temp_c}°C"})
     elif overheat_active and temp_c <= (TEMP_WARNING_C - 7.0):
         with state_lock:
@@ -316,7 +321,7 @@ def _evaluate_temp_alert(telemetry: dict):
             f"• Today Peak: {peak_today}°C"
         )
         logger.info(msg)
-        inverter_control.send_line_message(msg)
+        inverter_control.send_notification(msg, severity="info")
         record_activity("temp-alert", "monitor", {"success": True, "summary": f"Temp cooled to {temp_c}°C"})
 
 
@@ -346,7 +351,7 @@ def _evaluate_safety_guards(telemetry: dict, warn_res: dict):
                 f"• State: {telemetry.get('working_state')}"
             )
             logger.warning(msg)
-            inverter_control.send_line_message(msg)
+            inverter_control.send_notification(msg, severity="critical")
             record_activity("grid-alert", "monitor", {"success": False, "error": f"Grid outage detected ({grid_v}V)"})
 
         elif prev_grid is False and grid_online is True:
@@ -360,7 +365,7 @@ def _evaluate_safety_guards(telemetry: dict, warn_res: dict):
                 f"• Battery: {telemetry.get('battery_soc')}% ({telemetry.get('battery_voltage')}V)"
             )
             logger.info(msg)
-            inverter_control.send_line_message(msg)
+            inverter_control.send_notification(msg, severity="info")
             record_activity("grid-alert", "monitor", {"success": True, "summary": f"Grid restored ({grid_v}V)"})
 
     # 2. Inverter Fault Mode & Warning Detection
@@ -380,7 +385,7 @@ def _evaluate_safety_guards(telemetry: dict, warn_res: dict):
                 f"• Grid: {grid_v}V | Load: {int(telemetry.get('load_power') or 0)}W"
             )
             logger.error(msg)
-            inverter_control.send_line_message(msg)
+            inverter_control.send_notification(msg, severity="critical")
             record_activity("fault-alert", "monitor", {"success": False, "error": f"Inverter state: {working_state}"})
 
         if warn_res and warn_res.get("success"):
@@ -398,7 +403,7 @@ def _evaluate_safety_guards(telemetry: dict, warn_res: dict):
                 lines = [f"⚠️ Inverter Warning Alert ({now_local})", "----------------------"]
                 for w in new_warnings[:5]:
                     lines.append(f"• [{w.get('code') or w.get('id')}] {w.get('desc')} ({w.get('gts')})")
-                inverter_control.send_line_message("\n".join(lines))
+                inverter_control.send_notification("\n".join(lines), severity="warning")
                 record_activity("warning-alert", "monitor", {"success": False, "error": f"{len(new_warnings)} new warning(s)"})
 
     # 3. Smart Battery-Aware Early Switch (SBU -> Solar/Grid)
@@ -513,6 +518,8 @@ def refresh_telemetry_and_monitor(run_guards: bool = True) -> dict:
         "telemetry": latest_telemetry,
         "temperature": get_temp_summary(),
         "daily_energy": latest_daily_energy,
+        "economics": get_energy_economics(),
+        "notifications": inverter_control.get_notification_status(),
         "warnings": latest_warnings,
     }
 
@@ -785,6 +792,56 @@ def get_temp_summary():
         }
 
 
+def get_energy_economics():
+    """Computes live financial savings (THB), CO2 avoided (kg), battery autonomy, and PowMr RGB LED state."""
+    with state_lock:
+        t = latest_telemetry or {}
+        e = latest_daily_energy or {}
+    kwh = float(e.get("kwh") or 0.0)
+    est_savings_thb = round(kwh * ELECTRICITY_RATE_THB, 2)
+    co2_avoided_kg = round(kwh * CO2_FACTOR_KG_PER_KWH, 2)
+
+    soc = t.get("battery_soc")
+    load_w = float(t.get("load_power") or 0.0)
+    pv_w = float(t.get("pv_power") or 0.0)
+    dis_a = float(t.get("battery_discharge_current") or 0.0)
+    working = str(t.get("working_state") or "").lower()
+
+    # Estimate remaining usable battery runtime down to BATTERY_MIN_SOC
+    autonomy_hours = None
+    if soc is not None:
+        usable_pct = max(0.0, float(soc) - float(BATTERY_MIN_SOC)) / 100.0
+        usable_wh = usable_pct * BATTERY_CAPACITY_KWH * 1000.0
+        eff_load_w = max(load_w, 60.0)  # include ~50W inverter standby self-consumption
+        autonomy_hours = round(min(usable_wh / eff_load_w, 99.9), 1)
+
+    # Authentic PowMr POW-HVM6.2M-48V-N RGB LED Ring color mapping:
+    # Purple = PV Active | Red = Battery Mode | Blue = Utility/Line Mode | White = Standby
+    if "battery" in working or dis_a > 1.0:
+        rgb_mode = "battery"
+        rgb_label = "Battery Discharge"
+    elif pv_w >= 80.0:
+        rgb_mode = "pv"
+        rgb_label = "PV Generation Active"
+    elif t.get("grid_online"):
+        rgb_mode = "grid"
+        rgb_label = "Utility / Line Mode"
+    else:
+        rgb_mode = "standby"
+        rgb_label = "Standby"
+
+    return {
+        "solar_kwh": round(kwh, 2),
+        "electricity_rate_thb": ELECTRICITY_RATE_THB,
+        "est_savings_thb": est_savings_thb,
+        "co2_avoided_kg": co2_avoided_kg,
+        "battery_capacity_kwh": BATTERY_CAPACITY_KWH,
+        "est_autonomy_hours": autonomy_hours,
+        "inverter_rgb_mode": rgb_mode,
+        "inverter_rgb_label": rgb_label,
+    }
+
+
 def get_guard_config_summary():
     with state_lock:
         return {
@@ -899,6 +956,8 @@ def api_status():
         "telemetry": latest_telemetry,
         "temperature": get_temp_summary(),
         "daily_energy": latest_daily_energy,
+        "economics": get_energy_economics(),
+        "notifications": inverter_control.get_notification_status(),
         "warnings": latest_warnings,
         "safety_guards": get_guard_config_summary(),
         "database": db.get_db_stats(),
@@ -931,6 +990,8 @@ def api_telemetry():
         "telemetry": latest_telemetry,
         "temperature": get_temp_summary(),
         "daily_energy": latest_daily_energy,
+        "economics": get_energy_economics(),
+        "notifications": inverter_control.get_notification_status(),
         "warnings": latest_warnings,
         "safety_guards": get_guard_config_summary(),
     })
@@ -1039,6 +1100,91 @@ def api_trigger():
     record_activity(action, 'manual', result)
     update_inverter_status_from_result(action, result)
     return jsonify(result)
+
+
+@app.route('/api/notify-test', methods=['POST', 'GET'])
+def api_notify_test():
+    """Sends a live verification message through all configured notification channels (Telegram / LINE)."""
+    if not check_api_key():
+        return jsonify({"success": False, "error": "Unauthorized: Invalid or missing API key"}), 401
+
+    now_local = datetime.now(TIMEZONE).strftime("%Y-%m-%d %H:%M:%S %Z")
+    t = latest_telemetry or {}
+    tp = get_temp_summary()
+    econ = get_energy_economics()
+    plain_msg = (
+        f"🔔 SolarOS Alert Channel Test ({now_local})\n"
+        f"----------------------\n"
+        f"• Inverter: PowMr POW-HVM6.2M-48V-N\n"
+        f"• PV: {int(t.get('pv_power') or 0)}W | Load: {int(t.get('load_power') or 0)}W\n"
+        f"• Battery: {t.get('battery_soc', '--')}% ({t.get('battery_voltage', '--')}V)\n"
+        f"• Temp (Reg 4557): {tp.get('current_c', '--')}°C\n"
+        f"• Today Yield: {econ['solar_kwh']} kWh (~฿{econ['est_savings_thb']})"
+    )
+    res = inverter_control.send_notification(plain_msg, severity="critical")
+    ok = bool(res.get("telegram") is True or res.get("line") is True)
+    return jsonify({
+        "success": ok,
+        "channels": inverter_control.get_notification_status(),
+        "delivery": res,
+    })
+
+
+@app.route('/api/telegram/webhook', methods=['POST'])
+def api_telegram_webhook():
+    """
+    Optional 2-way Telegram Bot Webhook (100% Free & Unlimited).
+    Only accepts commands from authorized TELEGRAM_CHAT_ID(s):
+      /status, /temp, /today, /solar, /sbu
+    """
+    allowed_raw = os.environ.get("TELEGRAM_CHAT_ID", "").strip()
+    allowed_ids = {c.strip() for c in allowed_raw.split(",") if c.strip()}
+    update = request.get_json(silent=True) or {}
+    msg = update.get("message") or {}
+    chat_id = str((msg.get("chat") or {}).get("id") or "").strip()
+    text = str(msg.get("text") or "").strip()
+
+    if not chat_id or (allowed_ids and chat_id not in allowed_ids):
+        return jsonify({"ok": True, "ignored": True}), 200
+
+    cmd = text.split()[0].lower().split("@")[0] if text else ""
+    if cmd in ("/status", "/start", "/today"):
+        t = latest_telemetry or {}
+        tp = get_temp_summary()
+        econ = get_energy_economics()
+        reply = (
+            f"<b>PowMr POW-HVM6.2M-48V-N Live Status</b>\n"
+            f"Mode: <b>{latest_inverter_status.get('mode', '--')}</b> ({t.get('working_state', '--')})\n"
+            f"Solar PV: <b>{int(t.get('pv_power') or 0)} W</b> ({t.get('pv_voltage', '--')} V)\n"
+            f"Home Load: <b>{int(t.get('load_power') or 0)} W</b> ({t.get('load_percent', '--')}%)\n"
+            f"Battery: <b>{t.get('battery_soc', '--')}%</b> ({t.get('battery_voltage', '--')} V)\n"
+            f"Temp (Reg 4557): <b>{tp.get('current_c', '--')}°C</b> (Today max {tp.get('max_today_c', '--')}°C)\n"
+            f"Today: <b>{econ['solar_kwh']} kWh</b> (~฿{econ['est_savings_thb']} saved)"
+        )
+        inverter_control.send_telegram_message(reply, parse_mode="HTML")
+    elif cmd == "/temp":
+        tp = get_temp_summary()
+        reply = (
+            f"<b>Inverter Thermal Monitor (Reg 4557)</b>\n"
+            f"Current: <b>{tp.get('current_c', '--')}°C</b> [{tp.get('band', '--').upper()}]\n"
+            f"Today Min–Max: <b>{tp.get('min_today_c', '--')}–{tp.get('max_today_c', '--')}°C</b>\n"
+            f"DC Bus: <b>{tp.get('bus_voltage', '--')} V</b>\n"
+            f"Thresholds: Warn {tp.get('warning_threshold_c')}°C / Crit {tp.get('critical_threshold_c')}°C"
+        )
+        inverter_control.send_telegram_message(reply, parse_mode="HTML")
+    elif cmd == "/solar":
+        r = inverter_control.call_api("set-solar", exit_on_failure=False, force=True)
+        record_activity("set-solar", "telegram-cmd", r)
+        update_inverter_status_from_result("set-solar", r)
+    elif cmd == "/sbu":
+        r = inverter_control.call_api("set-sbu", exit_on_failure=False, force=True)
+        record_activity("set-sbu", "telegram-cmd", r)
+        update_inverter_status_from_result("set-sbu", r)
+    else:
+        inverter_control.send_telegram_message(
+            "Commands: /status, /temp, /today, /solar, /sbu", parse_mode="HTML"
+        )
+    return jsonify({"ok": True}), 200
 
 
 @app.route('/api/logs')

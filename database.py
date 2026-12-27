@@ -29,6 +29,10 @@ class InverterDatabase:
     def __init__(self, sqlite_path: str = None, database_url: str = None):
         self._lock = threading.Lock()
         self.database_url = (database_url if database_url is not None else os.environ.get("DATABASE_URL", "")).strip()
+        self.postgres_error = None
+        default_dir = os.path.join(os.path.dirname(os.path.abspath(__file__)), "data")
+        self._default_sqlite_path = sqlite_path or os.environ.get("SQLITE_PATH", os.path.join(default_dir, "inverter.db"))
+
         self.use_postgres = bool(
             self.database_url
             and (self.database_url.startswith("postgres://") or self.database_url.startswith("postgresql://"))
@@ -39,19 +43,27 @@ class InverterDatabase:
             logger.warning("DATABASE_URL is set, but psycopg2 is not installed. Falling back to local SQLite.")
 
         if self.use_postgres:
-            # Normalize legacy postgres:// scheme for psycopg2
+            # Normalize legacy postgres:// scheme for psycopg2 & enforce SSL for Supabase/Cloud DBs
             if self.database_url.startswith("postgres://"):
                 self.database_url = "postgresql://" + self.database_url[len("postgres://"):]
+            if "sslmode=" not in self.database_url and "localhost" not in self.database_url and "127.0.0.1" not in self.database_url:
+                sep = "&" if "?" in self.database_url else "?"
+                self.database_url = f"{self.database_url}{sep}sslmode=require"
             self.engine = "postgresql"
             self.sqlite_path = None
             logger.info("Database engine: PostgreSQL (External Cloud DB via DATABASE_URL)")
-        else:
-            self.engine = "sqlite"
-            default_dir = os.path.join(os.path.dirname(os.path.abspath(__file__)), "data")
-            self.sqlite_path = sqlite_path or os.environ.get("SQLITE_PATH", os.path.join(default_dir, "inverter.db"))
-            os.makedirs(os.path.dirname(os.path.abspath(self.sqlite_path)), exist_ok=True)
-            logger.info(f"Database engine: SQLite ({self.sqlite_path})")
+            try:
+                self._init_schema()
+                return
+            except Exception as e:
+                self.postgres_error = str(e)
+                logger.error(f"PostgreSQL connection failed ({e}); gracefully falling back to local SQLite!")
+                self.use_postgres = False
 
+        self.engine = "sqlite"
+        self.sqlite_path = self._default_sqlite_path
+        os.makedirs(os.path.dirname(os.path.abspath(self.sqlite_path)), exist_ok=True)
+        logger.info(f"Database engine: SQLite ({self.sqlite_path})")
         self._init_schema()
 
     def _connect(self):
@@ -500,19 +512,28 @@ class InverterDatabase:
 
         size_kb = None
         location = "PostgreSQL Cloud DB"
+        provider = "SQLite (Local + Cloud Backfill)"
         if self.engine == "sqlite" and self.sqlite_path and os.path.exists(self.sqlite_path):
             size_kb = round(os.path.getsize(self.sqlite_path) / 1024.0, 1)
             location = os.path.basename(self.sqlite_path)
         elif self.engine == "postgresql":
+            provider = "PostgreSQL Cloud"
             try:
                 parsed = urlparse(self.database_url)
-                location = f"{parsed.hostname}/{parsed.path.lstrip('/')}"
+                host = parsed.hostname or ""
+                if "supabase" in host.lower():
+                    provider = "Supabase PostgreSQL (Free 500MB)"
+                elif "neon.tech" in host.lower():
+                    provider = "Neon Serverless PostgreSQL"
+                location = f"{host}/{parsed.path.lstrip('/')}"
             except Exception:
                 pass
 
         return {
             "engine": self.engine,
+            "provider": provider,
             "persistent_across_deploys": self.use_postgres,
+            "postgres_error": self.postgres_error,
             "location": location,
             "size_kb": size_kb,
             "telemetry_rows": t_count or 0,

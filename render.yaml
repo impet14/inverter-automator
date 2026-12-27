@@ -55,6 +55,16 @@ services:
         value: "30"
       - key: DATABASE_URL
         sync: false
+      - key: TELEGRAM_BOT_TOKEN
+        sync: false
+      - key: TELEGRAM_CHAT_ID
+        sync: false
+      - key: LINE_CRITICAL_ONLY
+        value: "false"
+      - key: ELECTRICITY_RATE_THB
+        value: "4.20"
+      - key: BATTERY_CAPACITY_KWH
+        value: "5.12"
       - key: SHINEMONITOR_COMPANY_KEY
         value: "bnrl_frRFjEz8Mkn"
       - key: SHINEMONITOR_BASE_URL
