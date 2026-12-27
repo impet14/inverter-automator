@@ -64,7 +64,7 @@ services:
       - key: ELECTRICITY_RATE_THB
         value: "4.20"
       - key: BATTERY_CAPACITY_KWH
-        value: "5.12"
+        value: "9.60"
       - key: LOCAL_GRID_TIE_MODE
         value: "HYd"
       - key: LOCAL_GRID_TIE_CURRENT_A

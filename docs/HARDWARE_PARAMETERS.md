@@ -16,7 +16,7 @@
 | **Plant ID (`PID`)** | `5471981` (`PLANT`) | `queryPlants` |
 | **Install Date** | `2025-06-08` | `queryPlants` |
 | **Main CPU Firmware Version** | `3105` (`Secondary CPU: 0`) | Reg `4518` / `4519` |
-| **Battery Piece / Class** | `48V(5KW)` | Reg `4520` |
+| **Battery Piece / Class** | `48V(5KW)` — **4 × 12V 200Ah VRLA GEL (`9.60 kWh` nominal, ~4.8 kWh @ 50% DoD)** | Reg `4520` / User Hardware |
 | **Rated Battery Voltage** | `48.0 V` | Reg `4525` |
 | **Nominal Output Active Power** | `6200 W` | Reg `4522` |
 | **Nominal Output Apparent Power** | `6200 VA` | Reg `4521` |

@@ -254,13 +254,13 @@
         ],
       },
       battery: {
-        kicker: 'ENERGY STORAGE SUBSYSTEM',
-        title: '48V LiFePO4 Battery Bank',
+        kicker: 'ENERGY STORAGE SUBSYSTEM (9.6 kWh)',
+        title: '48V 200Ah GEL Battery Bank (4×12V)',
         rows: [
           ['State of Charge', t.battery_soc != null ? `${t.battery_soc}%` : '--'],
           ['Terminal Voltage', t.battery_voltage != null ? `${fmtNum(t.battery_voltage, 1)} V` : '--'],
-          ['Charge Current', `${fmtNum(t.battery_charge_current, 1)} A`],
-          ['Discharge Current', `${fmtNum(t.battery_discharge_current, 1)} A`],
+          ['Bank Configuration', '4×12V 200Ah GEL (9.60 kWh)'],
+          ['Charge / Discharge', `+${fmtNum(t.battery_charge_current, 1)} A / -${fmtNum(t.battery_discharge_current, 1)} A`],
           ['Est. Autonomy', econ.est_autonomy_hours != null ? `${econ.est_autonomy_hours} hrs` : '--'],
           ['Smart Guard Cutoff', `${guards.battery_min_soc ?? 25}% / ${guards.battery_min_voltage ?? 44.0} V`],
           ['HW Comeback Voltage', `${t.comeback_utility_voltage ?? 43.0} V`],

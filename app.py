@@ -57,10 +57,10 @@ TEMP_WARNING_C = float(os.environ.get("TEMP_WARNING_C", "75.0"))
 TEMP_CRITICAL_C = float(os.environ.get("TEMP_CRITICAL_C", "85.0"))
 TEMP_COOLDOWN_MIN = int(os.environ.get("TEMP_COOLDOWN_MIN", "30"))
 
-# Energy Economics & Sustainability (Thailand defaults)
+# Energy Economics & Sustainability (Thailand defaults; 4x12V 200Ah GEL = 9.60 kWh nominal)
 ELECTRICITY_RATE_THB = float(os.environ.get("ELECTRICITY_RATE_THB", "4.20"))
 CO2_FACTOR_KG_PER_KWH = float(os.environ.get("CO2_FACTOR_KG_PER_KWH", "0.4999"))
-BATTERY_CAPACITY_KWH = float(os.environ.get("BATTERY_CAPACITY_KWH", "5.12"))
+BATTERY_CAPACITY_KWH = float(os.environ.get("BATTERY_CAPACITY_KWH", "9.60"))
 
 API_KEY = os.environ.get("API_KEY", "").strip()
 
