@@ -572,10 +572,11 @@ code {
 .bus-flow.reverse { animation: busMoveRev 1.15s linear infinite; }
 .bus-flow.idle { opacity: 0.12; animation: none; stroke-dasharray: none; }
 
-.flow-pv   { stroke: var(--c-pv); filter: drop-shadow(0 0 4px rgba(245, 158, 11, 0.55)); }
-.flow-batt { stroke: var(--c-batt); filter: drop-shadow(0 0 4px rgba(16, 185, 129, 0.55)); }
-.flow-load { stroke: var(--c-load); filter: drop-shadow(0 0 4px rgba(56, 189, 248, 0.55)); }
-.flow-grid { stroke: var(--c-grid); }
+.flow-pv     { stroke: var(--c-pv); filter: drop-shadow(0 0 4px rgba(245, 158, 11, 0.55)); }
+.flow-batt   { stroke: var(--c-batt); filter: drop-shadow(0 0 4px rgba(16, 185, 129, 0.55)); }
+.flow-load   { stroke: var(--c-load); filter: drop-shadow(0 0 4px rgba(56, 189, 248, 0.55)); }
+.flow-grid   { stroke: var(--c-grid); }
+.flow-export { stroke: var(--c-pv); filter: drop-shadow(0 0 5px rgba(245, 158, 11, 0.6)); }
 
 @keyframes busMove    { from { stroke-dashoffset: 44; } to { stroke-dashoffset: 0; } }
 @keyframes busMoveRev { from { stroke-dashoffset: 0; }  to { stroke-dashoffset: 44; } }

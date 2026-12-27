@@ -170,6 +170,35 @@ class TestInverterControlLogic(unittest.TestCase):
         self.assertEqual(inverter_control.parse_priority_mode({"dat": {"val": "2"}})["name"], "SBU")
         self.assertEqual(inverter_control.parse_priority_mode({"dat": {"val": "0"}})["name"], "UTILITY")
 
+    def test_reg4535_bitmask_decoder_and_manual_catalog(self):
+        # Baseline 0x0164 (4 flags enabled)
+        f_old = inverter_control.decode_reg4535_flags(0x0164)
+        self.assertTrue(f_old["lcd_backlight"])
+        self.assertTrue(f_old["record_fault_code"])
+        self.assertFalse(f_old["overload_auto_restart"])
+        self.assertFalse(f_old["over_temp_auto_restart"])
+        self.assertFalse(f_old["overload_bypass"])
+
+        # Revised 0x01FC (7 flags enabled — Programs 06, 07, 23 turned ON)
+        f_new = inverter_control.decode_reg4535_flags(0x01FC)
+        self.assertTrue(f_new["overload_auto_restart"])
+        self.assertTrue(f_new["over_temp_auto_restart"])
+        self.assertTrue(f_new["overload_bypass"])
+        self.assertFalse(f_new["buzzer_alarm"])
+
+        # Official Manual 32-Program Catalog including Grid-Tie 37 & 38
+        catalog = inverter_control.build_lcd_program_catalog({4535: 0x01FC, 4537: 2, 4541: 30, 4542: 220})
+        self.assertGreaterEqual(len(catalog), 32)
+        p37 = next(p for p in catalog if p["program"] == "37")
+        p38 = next(p for p in catalog if p["program"] == "38")
+        p06 = next(p for p in catalog if p["program"] == "06")
+        self.assertEqual(p37["telemetry_status"], "local_hmi_only")
+        self.assertEqual(p38["telemetry_status"], "local_hmi_only")
+        self.assertEqual(p06["telemetry_status"], "modbus_decoded")
+        self.assertIn("Enabled", p06["value"])
+        self.assertEqual(len(inverter_control.OFFICIAL_FAULT_CODES), 16)
+        self.assertEqual(len(inverter_control.OFFICIAL_WARNING_CODES), 8)
+
     @patch("inverter_control.call_raw_action")
     def test_fetch_day_history_integrates_kwh(self, mock_raw):
         mock_raw.return_value = {

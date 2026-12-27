@@ -787,13 +787,19 @@
           <div class="panel toolbar-bar">
             <div class="tb-group">
               <div class="tab-strip">
-                <button class="tab-btn active" data-hwtab="params">Parameters <span id="cntParams" class="tab-cnt">--</span></button>
-                <button class="tab-btn" data-hwtab="controls">Controllable <span id="cntControls" class="tab-cnt">--</span></button>
-                <button class="tab-btn" data-hwtab="modbus">Modbus 4501–4561 <span id="cntModbus" class="tab-cnt">--</span></button>
+                <button class="tab-btn active" data-hwtab="programs">Manual Matrix (00–42) <span id="cntPrograms" class="tab-cnt">--</span></button>
+                <button class="tab-btn" data-hwtab="params">Live Telemetry <span id="cntParams" class="tab-cnt">--</span></button>
+                <button class="tab-btn" data-hwtab="controls">Remote Controls <span id="cntControls" class="tab-cnt">--</span></button>
+                <button class="tab-btn" data-hwtab="modbus">Modbus &amp; Faults <span id="cntModbus" class="tab-cnt">--</span></button>
               </div>
             </div>
             <div class="tb-group">
-              <input type="search" id="hwSearch" class="field-input field-search" placeholder="Search register, sensor, setting..." />
+              <select id="hwStatusFilter" class="field-input">
+                <option value="">All Telemetry Sources</option>
+                <option value="live">Live / Modbus Decoded</option>
+                <option value="local_hmi_only">Local HMI Only (No API)</option>
+              </select>
+              <input type="search" id="hwSearch" class="field-input field-search" placeholder="Search program #, register, Grid-Tie..." />
               <button id="btnRefreshHw" class="btn btn-primary btn-sm">
                 <svg class="ic ic-sm"><use href="#ico-refresh"/></svg>
                 <span>Fetch Snapshot</span>
@@ -806,15 +812,71 @@
             <span id="hwMetaSn">SN: --</span>
             <span id="hwMetaPn">PN: --</span>
             <span id="hwMetaDev">DEVCODE: -- / ADDR: --</span>
+            <span id="hwMetaReg4535">Reg 4535: --</span>
             <span id="hwMetaTs">Synced: --</span>
           </div>
 
-          <div id="hwPanelParams" class="hw-panel active">
+          <!-- Tab 1: Complete Official Manual 32-Program Matrix (00..42) -->
+          <div id="hwPanelPrograms" class="hw-panel active">
+            <div class="panel">
+              <div class="panel-head">
+                <div>
+                  <h3 class="panel-title">Complete Hardware Parameter Catalog — Manual Programs 00–42</h3>
+                  <p class="panel-sub">Full PowMr POW-HVM6.2M-48V-N specification combining Live Cloud, Direct Modbus Bitmask Decode (Reg 4535), and Local HMI-Only parameters (Grid-Tie 37/38, LED Ring 39, Dual Output 41/42)</p>
+                </div>
+                <span class="chip chip-sky">Manual Rev 1227</span>
+              </div>
+              <div class="table-wrap">
+                <table class="data-table">
+                  <thead>
+                    <tr>
+                      <th>Prog</th>
+                      <th>Category</th>
+                      <th>Parameter</th>
+                      <th>Active / Configured Value</th>
+                      <th>Factory Default &amp; Range</th>
+                      <th>Register</th>
+                      <th>Telemetry Availability</th>
+                    </tr>
+                  </thead>
+                  <tbody id="hwProgramsBody"><tr><td colspan="7" class="empty-cell">Loading full manual parameter matrix...</td></tr></tbody>
+                </table>
+              </div>
+            </div>
+
+            <div class="grid-2" style="margin-top:16px">
+              <div class="panel">
+                <div class="panel-head">
+                  <div>
+                    <h3 class="panel-title">Operating Mode #4 — Grid-Tie Specifications (Manual Table 5)</h3>
+                    <p class="panel-sub">Official POW-HVM6.2M-48V-N hybrid feed-in electrical ratings</p>
+                  </div>
+                  <span class="chip chip-amber">HYd • 18–22 A</span>
+                </div>
+                <div id="hwGridTieSpecs" class="kv-grid"></div>
+              </div>
+
+              <div class="panel">
+                <div class="panel-head">
+                  <div>
+                    <h3 class="panel-title">Local HMI-Only &amp; Derived Telemetry Boundaries</h3>
+                    <p class="panel-sub">Hardware signals outside Eybond Wi-Fi logger Modbus block (4501–4561)</p>
+                  </div>
+                  <span class="chip chip-neutral">Protocol Scope</span>
+                </div>
+                <div id="hwLocalSensors" class="event-list"></div>
+              </div>
+            </div>
+          </div>
+
+          <!-- Tab 2: Live Categorized Cloud + True Reg 4535 Parameters -->
+          <div id="hwPanelParams" class="hw-panel">
             <div id="hwCategoriesGrid" class="hw-cat-grid">
               <div class="panel empty-state">Loading hardware telemetry snapshot...</div>
             </div>
           </div>
 
+          <!-- Tab 3: Remote Controllable Settings (31) -->
           <div id="hwPanelControls" class="hw-panel">
             <div class="panel">
               <div class="panel-head">
@@ -832,6 +894,7 @@
             </div>
           </div>
 
+          <!-- Tab 4: Raw Modbus Registers (4501–4561) + Official Fault/Warning Reference -->
           <div id="hwPanelModbus" class="hw-panel">
             <div class="panel">
               <div class="panel-head">
@@ -845,6 +908,34 @@
                   <thead><tr><th>Register</th><th>Hex</th><th>Decimal</th><th>Decoded Signal</th><th>Scale / Unit</th></tr></thead>
                   <tbody id="hwModbusBody"><tr><td colspan="5" class="empty-cell">Loading Modbus registers...</td></tr></tbody>
                 </table>
+              </div>
+            </div>
+
+            <div class="grid-2" style="margin-top:16px">
+              <div class="panel">
+                <div class="panel-head">
+                  <h3 class="panel-title">Official Fault Reference Codes (Manual Sec 5.8)</h3>
+                  <span class="chip chip-danger">16 Codes</span>
+                </div>
+                <div class="table-wrap">
+                  <table class="data-table">
+                    <thead><tr><th>Code</th><th>Fault Event Description</th></tr></thead>
+                    <tbody id="hwFaultCodesBody"></tbody>
+                  </table>
+                </div>
+              </div>
+
+              <div class="panel">
+                <div class="panel-head">
+                  <h3 class="panel-title">Official Warning Indicators (Manual Sec 5.9)</h3>
+                  <span class="chip chip-amber">8 Indicators</span>
+                </div>
+                <div class="table-wrap">
+                  <table class="data-table">
+                    <thead><tr><th>Code</th><th>Warning Event</th><th>Audible Alarm</th></tr></thead>
+                    <tbody id="hwWarningCodesBody"></tbody>
+                  </table>
+                </div>
               </div>
             </div>
           </div>
@@ -970,33 +1061,32 @@
               <div class="concern-card c-high">
                 <div class="concern-head">
                   <span class="chip chip-danger">HIGH PRIORITY</span>
-                  <div class="concern-title">Midday Core Temperature (88–89°C)</div>
+                  <div class="concern-title">Midday Heat (88–89°C) &amp; Grid-Tie Export Load</div>
                 </div>
                 <p class="concern-desc">
-                  Peak ~4.9 kW midday PV drives Reg 4557 to <strong>88–89°C</strong> for 2–3 hours (Error 02 thermal trip occurs ~95–100°C).
+                  Peak ~4.9 kW midday PV under <strong>Program 37 = HYd</strong> + <strong>Program 38 = 18–22 A</strong> (~4.1–5.1 kW Grid export) drives Reg 4557 to <strong>88–89°C</strong> (Error 02 trips ~95–100°C).
                 </p>
                 <ol class="action-steps">
-                  <li><strong>Clean intake dust mesh</strong> on bottom &amp; side cooling vents.</li>
-                  <li><strong>Inspect both internal fans</strong> at midday to ensure full-speed airflow.</li>
-                  <li><strong>Verify ≥20cm side / ≥50cm vertical clearance</strong> out of direct sun.</li>
-                  <li><strong>Add an external airflow fan</strong> (~฿150–300 on 11:00–15:00 timer) blowing upward across intake (drops temp 10–18°C).</li>
-                  <li><strong>Enable Over Temperature Auto Restart</strong> in SmartESS.</li>
-                  <li><strong>Cross-check LCD temperature</strong> at peak sun vs Reg 4557.</li>
+                  <li><strong>Clean factory Anti-Dust Kit foam monthly</strong> (Manual Sec 6: loosen 2 top screws, pull side dust filter &amp; wash/blow clean).</li>
+                  <li><strong>Consider derating Program 38</strong> from 22A → 16–18A during peak hot season to cut IGBT thermal load by 8–12°C.</li>
+                  <li><strong>Inspect both internal fans</strong> &amp; add an external fan (~฿150–300 on 11:00–15:00 timer) blowing upward across intake.</li>
+                  <li><strong>Cross-check LCD Inv NTC &amp; PV NTC</strong> at midday peak (Manual Sec 5.5 shows both sensors on screen).</li>
                 </ol>
               </div>
 
               <div class="concern-card c-med">
                 <div class="concern-head">
-                  <span class="chip chip-amber">RECOMMENDED</span>
-                  <div class="concern-title">SmartESS Protection Toggles</div>
+                  <span class="chip chip-emerald">VERIFIED COMPLETE (Reg 4535 = 0x01FC)</span>
+                  <div class="concern-title">SmartESS Protection Toggles Confirmed Active</div>
                 </div>
                 <p class="concern-desc">
-                  Three protection flags are currently set to <code>Prohibited</code> in your inverter EEPROM:
+                  Live Modbus EEPROM diff (<code>0x0164 → 0x01FC</code>) confirmed all 3 recommended protections are now <strong>Enabled</strong>:
                 </p>
                 <ul class="action-steps">
-                  <li><strong>Transfer To Bypass Overload</strong> → Enable for seamless Grid fallback during appliance surges.</li>
-                  <li><strong>Overload Auto Restart</strong> → Enable to self-recover after momentary surge trips.</li>
-                  <li><strong>Over Temperature Auto Restart</strong> → Enable to self-recover after thermal cool-down.</li>
+                  <li><strong>Prog 06 — Overload Auto Restart:</strong> Enabled (Bit 3 = 1).</li>
+                  <li><strong>Prog 07 — Over-Temp Auto Restart:</strong> Enabled (Bit 4 = 1).</li>
+                  <li><strong>Prog 23 — Overload Bypass to Grid:</strong> Enabled (Bit 7 = 1).</li>
+                  <li><strong>Optional refinement:</strong> Consider setting Prog 10 Output Voltage to <code>230V</code> (closer to 235–240V Thai mains).</li>
                 </ul>
               </div>
 

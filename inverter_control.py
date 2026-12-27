@@ -696,6 +696,20 @@ def fetch_live_telemetry(tz_name=None) -> dict:
     inverter_temp_c = raw_regs.get("inverter_temp_c") if raw_regs.get("success") else None
     bus_voltage = raw_regs.get("bus_voltage") if raw_regs.get("success") else None
 
+    # Derived electrical telemetry: PV String Current & Estimated Grid-Tie Export (when Program 37 = HYd)
+    pv_current_a = round(pv_power / pv_voltage, 1) if (pv_power and pv_voltage and pv_voltage > 10.0) else 0.0
+    eff_load_w = load_power_w if load_power_w is not None else (load_apparent_va or 0.0)
+    grid_tie_mode = _env("LOCAL_GRID_TIE_MODE", "HYd").upper()
+    batt_charge_w = (battery_charge_a or 0.0) * (battery_voltage or 48.0)
+    est_grid_export_w = 0.0
+    est_grid_export_a = 0.0
+    if grid_tie_mode == "HYD" and grid_online and (pv_power or 0.0) > 0:
+        # Estimated excess PV exported to utility grid (~5% DC/AC conversion loss + 50W standby)
+        surplus = (pv_power * 0.95) - eff_load_w - batt_charge_w - 50.0
+        if surplus > 100.0:
+            est_grid_export_w = round(surplus, 0)
+            est_grid_export_a = round(surplus / max(grid_voltage or 230.0, 195.0), 1)
+
     now_local = datetime.now(tz).strftime("%Y-%m-%d %H:%M:%S")
     return {
         "success": True,
@@ -709,6 +723,7 @@ def fetch_live_telemetry(tz_name=None) -> dict:
         "low_cutoff_voltage": _to_float(flat.get("bt_battery_cut_off_voltage")),
         "pv_power": pv_power,
         "pv_voltage": pv_voltage,
+        "pv_current": pv_current_a,
         "pv_status": flat.get("pv_status", "Unknown"),
         "load_power": load_power_w if load_power_w is not None else load_apparent_va,
         "load_apparent_power": load_apparent_va,
@@ -718,6 +733,8 @@ def fetch_live_telemetry(tz_name=None) -> dict:
         "grid_frequency": grid_frequency,
         "grid_status": flat.get("gd_mains_status", "Unknown"),
         "grid_online": grid_online,
+        "est_grid_export_w": est_grid_export_w,
+        "est_grid_export_a": est_grid_export_a,
         "output_voltage": output_voltage,
         "output_frequency": output_frequency,
         "inverter_temp_c": inverter_temp_c,
@@ -1030,15 +1047,173 @@ def fetch_day_history(date_str: str = None, tz_name: str = None) -> dict:
     }
 
 
+OFFICIAL_FAULT_CODES = [
+    {"code": "01", "event": "Fan is locked when inverter is off"},
+    {"code": "02", "event": "Over temperature (NTC thermal cutoff)"},
+    {"code": "03", "event": "Battery voltage is too high"},
+    {"code": "04", "event": "Battery voltage is too low"},
+    {"code": "05", "event": "Output short circuited or internal converter over-temperature"},
+    {"code": "06", "event": "Output voltage is too high"},
+    {"code": "07", "event": "Overload time out"},
+    {"code": "08", "event": "DC Bus voltage is too high"},
+    {"code": "09", "event": "DC Bus soft start failed"},
+    {"code": "51", "event": "Over current or surge"},
+    {"code": "52", "event": "DC Bus voltage is too low"},
+    {"code": "53", "event": "Inverter soft start failed"},
+    {"code": "55", "event": "Over DC voltage in AC output"},
+    {"code": "57", "event": "Current sensor failed"},
+    {"code": "58", "event": "Output voltage is too low"},
+    {"code": "59", "event": "PV voltage is over limitation (>500 VDC)"},
+]
+
+OFFICIAL_WARNING_CODES = [
+    {"code": "01", "event": "Fan is locked when inverter is on", "alarm": "Beep 3x / sec"},
+    {"code": "03", "event": "Battery is over-charged", "alarm": "Beep 1x / sec"},
+    {"code": "04", "event": "Low battery warning", "alarm": "Beep 1x / sec"},
+    {"code": "07", "event": "Overload warning", "alarm": "Beep 1x / 0.5 sec"},
+    {"code": "10", "event": "Output power derating", "alarm": "Beep 2x / 3 sec"},
+    {"code": "15", "event": "PV energy is low", "alarm": "Beep 2x / 3 sec"},
+    {"code": "Eq", "event": "Battery equalization active", "alarm": "Silent"},
+    {"code": "bP", "event": "Battery is not connected", "alarm": "Silent"},
+]
+
+GRID_TIE_SPECIFICATIONS = [
+    {"name": "Operating Mode #4", "val": "Grid-Tie Hybrid (Program 37 = HYd)", "note": "Manual Sec 5.6 / Table 5"},
+    {"name": "Nominal Output Voltage", "val": "220 / 230 / 240 VAC", "note": "Single-phase pure sine"},
+    {"name": "Feed-in Grid Voltage Window", "val": "195 – 253 VAC", "note": "Auto disconnect outside band"},
+    {"name": "Feed-in Grid Frequency Window", "val": "49 – 51 Hz (±1 Hz) / 59 – 61 Hz", "note": "50/60 Hz auto sync"},
+    {"name": "Rated Max Feed-in Current (6.2kW)", "val": "26.9 A (~6,200 W)", "note": "Program 38, 2A steps"},
+    {"name": "Power Factor Range", "val": "> 0.99", "note": "Unity grid sync"},
+    {"name": "Peak DC-to-AC Conversion Efficiency", "val": "97%", "note": "Grid-Tie path"},
+    {"name": "Anti-Dust Kit Maintenance", "val": "Clean every 30 days", "note": "Manual Sec 6 (2 top screws)"},
+]
+
+
+def decode_reg4535_flags(reg_val) -> dict:
+    """
+    Hardware-verified bitmask decoder for PowMr POW-HVM6.2M-48V-N Register 4535.
+    Verified live via EEPROM diff:
+      0x0164 (bits 2,5,6,8) -> 0x01FC (bits 2,3,4,5,6,7,8) when enabling Programs 06, 07, 23.
+    Bypasses Eybond Cloud's inverted queryDeviceLastData flag bug.
+    """
+    if reg_val is None:
+        return {}
+    v = int(reg_val)
+    return {
+        "buzzer_alarm": bool(v & (1 << 0)),                      # Prog 18 (bON / bOF)
+        "power_saving_mode": bool(v & (1 << 1)),                 # Power Saving
+        "lcd_backlight": bool(v & (1 << 2)),                     # Prog 20 (LON / LOF)
+        "overload_auto_restart": bool(v & (1 << 3)),             # Prog 06 (LtE / Ltd)
+        "over_temp_auto_restart": bool(v & (1 << 4)),            # Prog 07 (ttE / ttd)
+        "beeps_primary_interrupt": bool(v & (1 << 5)),           # Prog 22 (AON / AOF)
+        "auto_return_main_lcd": bool(v & (1 << 6)),              # Prog 19 (ESP / tEP)
+        "overload_bypass": bool(v & (1 << 7)),                   # Prog 23 (byE / byd)
+        "record_fault_code": bool(v & (1 << 8)),                 # Prog 25 (FEN / FdS)
+        "battery_equalization": bool(v & (1 << 9)),              # Prog 30 (EEN / EdS)
+        "equalization_immediate": bool(v & (1 << 10)),           # Prog 36 (AEN / AdS)
+    }
+
+
+def _fmt_flag(val, on_txt="Enabled", off_txt="Disabled"):
+    if val is None:
+        return "Telemetry Pending"
+    return on_txt if val else off_txt
+
+
+def build_lcd_program_catalog(regs: dict = None) -> list:
+    """
+    Complete Official PowMr POW-HVM6.2M-48V-N 32-Program LCD Parameter Matrix (Programs 00..42)
+    per User Manual 1227 Section 5.4, combining:
+      - Live Cloud / Modbus Telemetry (Regs 4536..4552)
+      - Direct Modbus Bitmask Decoding (Reg 4535 — fixes Eybond Cloud inversion bug)
+      - Local HMI Only parameters (Programs 37, 38, 39, 41, 42 — unexposed by Eybond Wi-Fi logger)
+    """
+    regs = regs or {}
+    flags = decode_reg4535_flags(regs.get(4535)) if 4535 in regs else {}
+
+    out_prio_map = {0: "USB — Utility First", 1: "SUB — Solar First", 2: "SBU — Solar-Battery-Utility"}
+    chg_prio_map = {0: "CSO — Solar First", 1: "SNU — Solar & Utility", 2: "OSO — Solar Only"}
+    ac_rng_map = {0: "APL — Appliance (90–280 VAC)", 1: "UPS — Computer (170–280 VAC)"}
+    batt_type_map = {0: "AGM", 1: "FLd — Flooded", 2: "USE — User-Defined", 3: "LIb — Lithium", 4: "LIC — PACE BMS"}
+    freq_map = {0: "50 Hz", 1: "60 Hz"}
+
+    def _r(addr):
+        return regs.get(addr)
+
+    def _r_div10(addr, unit="V"):
+        v = regs.get(addr)
+        return f"{v / 10.0:.1f} {unit}" if v is not None else "Pending"
+
+    def _r_int(addr, unit=""):
+        v = regs.get(addr)
+        return f"{v} {unit}".strip() if v is not None else "Pending"
+
+    # User's Local HMI Reference Profile for parameters NOT exposed over Eybond Wi-Fi logger
+    local_tie_mode = _env("LOCAL_GRID_TIE_MODE", "HYd")
+    local_tie_curr = _env("LOCAL_GRID_TIE_CURRENT_A", "18–22 A")
+    local_led_ring = _env("LOCAL_LED_RING", "LON (On)")
+    local_dual_out = _env("LOCAL_DUAL_OUTPUT", "L2F (Disabled)")
+    local_dual_v = _env("LOCAL_DUAL_OUTPUT_V", "44.0 V")
+
+    has_live = bool(regs)
+    live_st = "live_cloud" if has_live else "pending"
+    mod_st = "modbus_decoded" if flags else "pending"
+
+    return [
+        # --- Priority & Grid-Tie ---
+        {"program": "00", "category": "System & Display", "name": "Exit Setting / Factory Restore", "value": "GOE (Normal)", "default_val": "GOE", "range": "GOE (Escape) / GOH (Restore)", "modbus_reg": "Ctrl Only", "telemetry_status": "local_hmi_only", "notes": "Command-only parameter; remote restore via cts_restore_defaults"},
+        {"program": "01", "category": "Priority & Grid-Tie", "name": "Output Source Priority", "value": out_prio_map.get(_r(4537), _r_int(4537)), "default_val": "SUB (Solar First)", "range": "USB / SUB / SBU", "modbus_reg": "4537", "telemetry_status": live_st, "notes": "Automated by HELIOS schedule (04:00/10:00 Solar, 18:30 SBU)"},
+        {"program": "03", "category": "Priority & Grid-Tie", "name": "AC Input Voltage Range", "value": ac_rng_map.get(_r(4538), _r_int(4538)), "default_val": "APL (90–280V)", "range": "APL (90–280V) / UPS (170–280V)", "modbus_reg": "4538", "telemetry_status": live_st, "notes": "APL = 20ms transfer; UPS = 10ms transfer"},
+        {"program": "16", "category": "Priority & Grid-Tie", "name": "Charger Source Priority", "value": chg_prio_map.get(_r(4536), _r_int(4536)), "default_val": "SNU (Solar+Util)", "range": "CSO / SNU / OSO", "modbus_reg": "4536", "telemetry_status": live_st, "notes": "OSO charges exclusively from PV array"},
+        {"program": "37", "category": "Priority & Grid-Tie", "name": "Grid-Tie Hybrid Operation (Mode #4)", "value": f"{local_tie_mode} (Hybrid Feed-in)" if local_tie_mode.upper() == "HYD" else local_tie_mode, "default_val": "OFF (Off-Grid)", "range": "OFF (Off-Grid) / HYd (Hybrid Feed-in)", "modbus_reg": "Not Exposed", "telemetry_status": "local_hmi_only", "notes": "Local HMI Only — Not exposed by Eybond logger (4501–4561). Surplus PV feeds Grid (Table 5)"},
+        {"program": "38", "category": "Priority & Grid-Tie", "name": "Grid-Tie Max Feed-in Current", "value": f"{local_tie_curr} (Local HMI)", "default_val": "10 A", "range": "2 A – 26.9 A (2 A step)", "modbus_reg": "Not Exposed", "telemetry_status": "local_hmi_only", "notes": "Local HMI Only — 18–22A ≈ 4.1–5.1 kW export; lowering to 16A reduces midday core heat"},
+
+        # --- Battery & Charging ---
+        {"program": "02", "category": "Battery & Charging", "name": "Max Total Charging Current (PV + AC)", "value": _r_int(4541, "A"), "default_val": "60 A", "range": "10 A – 120 A (10 A step)", "modbus_reg": "4541", "telemetry_status": live_st, "notes": "Combined solar + utility charge ceiling"},
+        {"program": "05", "category": "Battery & Charging", "name": "Battery Chemistry / Type", "value": batt_type_map.get(_r(4539), _r_int(4539)), "default_val": "AGM", "range": "AGM / FLd / USE / LIb / LIC (PACE)", "modbus_reg": "4539", "telemetry_status": live_st, "notes": "USE unlocks Programs 26, 27, 29 custom voltages"},
+        {"program": "11", "category": "Battery & Charging", "name": "Max Utility (AC) Charging Current", "value": _r_int(4543, "A"), "default_val": "30 A", "range": "2 A, 10 A – 100 A", "modbus_reg": "4543", "telemetry_status": live_st, "notes": "Capped by Program 02 if Prog 02 < Prog 11"},
+        {"program": "12", "category": "Battery & Charging", "name": "SBU Return-to-Utility Voltage", "value": _r_div10(4544), "default_val": "46.0 V", "range": "42.0 V – 51.0 V (1 V step)", "modbus_reg": "4544", "telemetry_status": live_st, "notes": "Smart Battery Guard triggers safely above at 44.0V"},
+        {"program": "13", "category": "Battery & Charging", "name": "SBU Return-to-Battery Voltage", "value": _r_div10(4545), "default_val": "54.0 V", "range": "FUL / 48.0 V – 58.0 V", "modbus_reg": "4545", "telemetry_status": live_st, "notes": "Switches back to battery once recharged to this point"},
+        {"program": "26", "category": "Battery & Charging", "name": "Bulk Charging Voltage (C.V.)", "value": _r_div10(4546), "default_val": "56.4 V", "range": "48.0 V – 58.0 V (0.1 V step)", "modbus_reg": "4546", "telemetry_status": live_st, "notes": "Absorption target voltage (requires Prog 05 = USE)"},
+        {"program": "27", "category": "Battery & Charging", "name": "Floating Charging Voltage", "value": _r_div10(4547), "default_val": "54.0 V", "range": "48.0 V – 58.0 V (0.1 V step)", "modbus_reg": "4547", "telemetry_status": live_st, "notes": "Float maintenance voltage"},
+        {"program": "29", "category": "Battery & Charging", "name": "Low DC Cut-off Voltage", "value": _r_div10(4548), "default_val": "40.0 V", "range": "40.0 V – 48.0 V (0.1 V step)", "modbus_reg": "4548", "telemetry_status": live_st, "notes": "Hard battery inverter shutdown threshold"},
+        {"program": "30", "category": "Battery & Charging", "name": "Battery Equalization Enable", "value": _fmt_flag(flags.get("battery_equalization"), "EEN (Enabled)", "EdS (Disabled)"), "default_val": "EdS (Disabled)", "range": "EEN / EdS", "modbus_reg": "4535 (bit 9)", "telemetry_status": mod_st, "notes": "Decoded from raw Reg 4535 (keep Disabled for Lithium)"},
+        {"program": "31", "category": "Battery & Charging", "name": "Battery Equalization Voltage", "value": _r_div10(4549), "default_val": "58.4 V", "range": "48.0 V – 61.0 V (0.1 V step)", "modbus_reg": "4549", "telemetry_status": live_st, "notes": "Active only when Program 30 = EEN"},
+        {"program": "33", "category": "Battery & Charging", "name": "Battery Equalized Time", "value": _r_int(4550, "min"), "default_val": "60 min", "range": "5 – 900 min (5 min step)", "modbus_reg": "4550", "telemetry_status": live_st, "notes": "Constant-voltage equalization duration"},
+        {"program": "34", "category": "Battery & Charging", "name": "Battery Equalized Timeout", "value": _r_int(4551, "min"), "default_val": "120 min", "range": "5 – 900 min (5 min step)", "modbus_reg": "4551", "telemetry_status": live_st, "notes": "Safety cutoff if target voltage not reached"},
+        {"program": "35", "category": "Battery & Charging", "name": "Equalization Interval", "value": _r_int(4552, "days"), "default_val": "30 days", "range": "0 – 90 days (1 day step)", "modbus_reg": "4552", "telemetry_status": live_st, "notes": "Cycle frequency in days"},
+        {"program": "36", "category": "Battery & Charging", "name": "Equalization Activated Immediately", "value": _fmt_flag(flags.get("equalization_immediate"), "AEN (Active)", "AdS (Disabled)"), "default_val": "AdS (Disabled)", "range": "AEN / AdS", "modbus_reg": "4535 (bit 10)", "telemetry_status": mod_st, "notes": "Decoded from raw Reg 4535 (fixes cloud inversion bug)"},
+
+        # --- AC Output & Dual Load ---
+        {"program": "09", "category": "AC Output & Dual Load", "name": "Output AC Frequency", "value": freq_map.get(_r(4540), _r_int(4540)), "default_val": "50 Hz", "range": "50 Hz / 60 Hz", "modbus_reg": "4540", "telemetry_status": live_st, "notes": "Thailand PEA/MEA standard is 50 Hz"},
+        {"program": "10", "category": "AC Output & Dual Load", "name": "Output AC Voltage", "value": _r_int(4542, "VAC"), "default_val": "230 VAC", "range": "220 / 230 / 240 VAC", "modbus_reg": "4542", "telemetry_status": live_st, "notes": "230V matches Thai grid (~235–240V) with smaller transfer step"},
+        {"program": "41", "category": "AC Output & Dual Load", "name": "Dual Output (Smart Secondary Load)", "value": local_dual_out, "default_val": "L2F (Disabled)", "range": "L2F (Disable) / L2O (Enable)", "modbus_reg": "Not Exposed", "telemetry_status": "local_hmi_only", "notes": "Local HMI Only — Max secondary load 2,066 W on 6.2kW model"},
+        {"program": "42", "category": "AC Output & Dual Load", "name": "Dual Output Cut-off Voltage Point", "value": local_dual_v, "default_val": "44.0 V", "range": "40.0 V – 52.0 V (0.1 V step)", "modbus_reg": "Not Exposed", "telemetry_status": "local_hmi_only", "notes": "Local HMI Only — Sheds main load at threshold (Table 3)"},
+
+        # --- System & Protection (True Reg 4535 Hardware Decode!) ---
+        {"program": "06", "category": "System & Protection", "name": "Auto Restart on Overload", "value": _fmt_flag(flags.get("overload_auto_restart"), "LtE (Enabled)", "Ltd (Disabled)"), "default_val": "Ltd (Disabled)", "range": "Ltd / LtE", "modbus_reg": "4535 (bit 3)", "telemetry_status": mod_st, "notes": "Verified live from Reg 4535 — auto-recovers after surge trips"},
+        {"program": "07", "category": "System & Protection", "name": "Auto Restart on Over-Temperature", "value": _fmt_flag(flags.get("over_temp_auto_restart"), "ttE (Enabled)", "ttd (Disabled)"), "default_val": "ttd (Disabled)", "range": "ttd / ttE", "modbus_reg": "4535 (bit 4)", "telemetry_status": mod_st, "notes": "Verified live from Reg 4535 — auto-recovers after thermal cooldown"},
+        {"program": "18", "category": "System & Protection", "name": "Audible Buzzer Alarm", "value": _fmt_flag(flags.get("buzzer_alarm"), "bON (On)", "bOF (Off)"), "default_val": "bON (On)", "range": "bON / bOF", "modbus_reg": "4535 (bit 0)", "telemetry_status": mod_st, "notes": "Verified live from Reg 4535 (fixes cloud inversion bug)"},
+        {"program": "19", "category": "System & Protection", "name": "Auto Return to Default LCD Screen", "value": _fmt_flag(flags.get("auto_return_main_lcd"), "ESP (Enabled)", "tEP (Stay)"), "default_val": "ESP (Enabled)", "range": "ESP / tEP", "modbus_reg": "4535 (bit 6)", "telemetry_status": mod_st, "notes": "Returns to default V-in/V-out screen after 1 min idle"},
+        {"program": "20", "category": "System & Protection", "name": "LCD Backlight Control", "value": _fmt_flag(flags.get("lcd_backlight"), "LON (On)", "LOF (Off)"), "default_val": "LON (On)", "range": "LON / LOF", "modbus_reg": "4535 (bit 2)", "telemetry_status": mod_st, "notes": "Verified live from Reg 4535"},
+        {"program": "22", "category": "System & Protection", "name": "Beep on Primary Source Interrupt", "value": _fmt_flag(flags.get("beeps_primary_interrupt"), "AON (On)", "AOF (Off)"), "default_val": "AON (On)", "range": "AON / AOF", "modbus_reg": "4535 (bit 5)", "telemetry_status": mod_st, "notes": "Audible chirp when mains/solar primary input drops"},
+        {"program": "23", "category": "System & Protection", "name": "Overload Bypass (Transfer to Grid)", "value": _fmt_flag(flags.get("overload_bypass"), "byE (Enabled)", "byd (Disabled)"), "default_val": "byd (Disabled)", "range": "byd / byE", "modbus_reg": "4535 (bit 7)", "telemetry_status": mod_st, "notes": "Verified live from Reg 4535 — seamlessly shifts overload to Grid"},
+        {"program": "25", "category": "System & Protection", "name": "Record Fault Code in EEPROM", "value": _fmt_flag(flags.get("record_fault_code"), "FEN (Enabled)", "FdS (Disabled)"), "default_val": "FEN (Enabled)", "range": "FEN / FdS", "modbus_reg": "4535 (bit 8)", "telemetry_status": mod_st, "notes": "Verified live from Reg 4535 — preserves fault history"},
+        {"program": "39", "category": "System & Display", "name": "Chassis RGB LED Pattern Light", "value": local_led_ring, "default_val": "LON (On)", "range": "LON (On) / LOF (Off)", "modbus_reg": "Not Exposed", "telemetry_status": "local_hmi_only", "notes": "Local HMI Only — Purple=PV, Blue=Utility, Red=Battery, White=Standby"},
+    ]
+
+
 def fetch_all_hardware_snapshot() -> dict:
     """
-    Returns ALL 60 categorized cloud parameters (queryDeviceLastData) + decoded hidden
-    Modbus registers (4501..4561 including Reg 4557 Inverter Temp °C & Reg 4517 DC Bus V)
-    for the commercial Hardware Parameters & Modbus Inspector page.
+    Returns ALL categorized cloud parameters (queryDeviceLastData), TRUE Reg 4535 decoded flags,
+    all 32 Official Manual LCD Programs (00..42 including Grid-Tie 37/38 & Local HMI-only items),
+    and all 61 raw Modbus registers (4501..4561) for the Hardware & Modbus Inspector.
     """
     dp = _dev_params()
     last_res = call_raw_action("queryDeviceLastData", dp, timeout=15)
     raw_regs_res = fetch_raw_registers()
+    regs = raw_regs_res.get("regs") or {}
+    reg4535_flags = decode_reg4535_flags(regs.get(4535)) if 4535 in regs else {}
 
     categories = {
         "Thermal & Internal (Raw Modbus)": [],
@@ -1053,7 +1228,7 @@ def fetch_all_hardware_snapshot() -> dict:
     if raw_regs_res.get("success"):
         if raw_regs_res.get("inverter_temp_c") is not None:
             categories["Thermal & Internal (Raw Modbus)"].append({
-                "name": "Inverter Temperature (Reg 4557)",
+                "name": "Inverter Core NTC Temperature (Reg 4557)",
                 "val": str(raw_regs_res["inverter_temp_c"]),
                 "unit": "°C",
             })
@@ -1063,6 +1238,26 @@ def fetch_all_hardware_snapshot() -> dict:
                 "val": f"{raw_regs_res['bus_voltage']:.0f}",
                 "unit": "V",
             })
+        categories["Thermal & Internal (Raw Modbus)"].append({
+            "name": "PV MPPT NTC Temperature (Local LCD)",
+            "val": "Local HMI Only — Not Exposed by Cloud API",
+            "unit": "",
+        })
+
+    # Map of cloud titles that Eybond's queryDeviceLastData misdecodes -> replace with true Reg 4535 value
+    flag_overrides = {
+        "buzzer alarm": ("Buzzer Alarm (Prog 18, Reg 4535)", reg4535_flags.get("buzzer_alarm")),
+        "power saving mode": ("Power Saving Mode (Reg 4535)", reg4535_flags.get("power_saving_mode")),
+        "lcd backlight": ("LCD Backlight (Prog 20, Reg 4535)", reg4535_flags.get("lcd_backlight")),
+        "overload auto restart": ("Overload Auto Restart (Prog 06, Reg 4535)", reg4535_flags.get("overload_auto_restart")),
+        "over temperature auto restart": ("Over-Temp Auto Restart (Prog 07, Reg 4535)", reg4535_flags.get("over_temp_auto_restart")),
+        "beeps while primary source interupt": ("Beeps on Primary Interrupt (Prog 22, Reg 4535)", reg4535_flags.get("beeps_primary_interrupt")),
+        "auto return to default display screen": ("Auto Return to Main LCD (Prog 19, Reg 4535)", reg4535_flags.get("auto_return_main_lcd")),
+        "transfer to bypass @ overload": ("Overload Bypass to Grid (Prog 23, Reg 4535)", reg4535_flags.get("overload_bypass")),
+        "record fault code": ("Record Fault Code (Prog 25, Reg 4535)", reg4535_flags.get("record_fault_code")),
+        "battery equalization": ("Battery Equalization (Prog 30, Reg 4535)", reg4535_flags.get("battery_equalization")),
+        "battery equalization activated immediately": ("Equalization Immediate (Prog 36, Reg 4535)", reg4535_flags.get("equalization_immediate")),
+    }
 
     flat_params = []
     if last_res.get("success") and isinstance(last_res.get("data"), list):
@@ -1074,9 +1269,13 @@ def fetch_all_hardware_snapshot() -> dict:
             unit = str(item.get("unit", "")).strip()
             if not title or title == "id":
                 continue
-            entry = {"name": title, "val": val, "unit": unit}
-            flat_params.append(entry)
             tl = title.lower()
+            if reg4535_flags and tl in flag_overrides:
+                clean_title, bool_val = flag_overrides[tl]
+                entry = {"name": clean_title, "val": "Enabled" if bool_val else "Disabled", "unit": ""}
+            else:
+                entry = {"name": title, "val": val, "unit": unit}
+            flat_params.append(entry)
 
             if any(k in tl for k in ("nominal", "nonimal", "rated", "cpu", "machine", "battery piece", "timestamp")):
                 categories["Hardware Specs & Identity"].append(entry)
@@ -1095,7 +1294,7 @@ def fetch_all_hardware_snapshot() -> dict:
 
     modbus_table = []
     if raw_regs_res.get("success"):
-        for reg_addr, reg_val in sorted((raw_regs_res.get("regs") or {}).items()):
+        for reg_addr, reg_val in sorted(regs.items()):
             label, unit = MODBUS_REGISTER_LABELS.get(reg_addr, ("Internal / Vendor Register", "raw"))
             modbus_table.append({
                 "register": reg_addr,
@@ -1105,6 +1304,13 @@ def fetch_all_hardware_snapshot() -> dict:
                 "unit": unit,
             })
 
+    lcd_programs = build_lcd_program_catalog(regs)
+    local_hmi_sensors = [
+        {"name": "PV MPPT NTC Temperature", "manual_ref": "Sec 5.5 (Display)", "status": "local_hmi_only", "notes": "Visible on inverter LCD bottom-left; not transmitted in Eybond Modbus block 4501–4561"},
+        {"name": "Lithium BMS Cell Voltage / MOS Temp (LIC)", "manual_ref": "Sec 5.6 (PACE BMS)", "status": "local_hmi_only", "notes": "Available only when Program 05 = LIC with RS485 BMS link"},
+        {"name": "Actual Bi-Directional Grid Export Meter (W/A)", "manual_ref": "Sec 5.6 / Table 5", "status": "estimated", "notes": "Not exposed in Eybond frame; HELIOS computes real-time estimated export from PV − Load − Charge"},
+    ]
+
     return {
         "success": bool(last_res.get("success") or raw_regs_res.get("success")),
         "device": get_device_config(),
@@ -1112,6 +1318,14 @@ def fetch_all_hardware_snapshot() -> dict:
         "timestamp": raw_regs_res.get("gts"),
         "param_count": len(flat_params),
         "categories": categories,
+        "lcd_program_count": len(lcd_programs),
+        "lcd_programs": lcd_programs,
+        "local_hmi_sensors": local_hmi_sensors,
+        "grid_tie_specs": GRID_TIE_SPECIFICATIONS,
+        "fault_codes": OFFICIAL_FAULT_CODES,
+        "warning_codes": OFFICIAL_WARNING_CODES,
+        "reg4535_hex": f"0x{regs[4535]:04X}" if 4535 in regs else None,
+        "reg4535_decoded": reg4535_flags,
         "modbus_count": len(modbus_table),
         "modbus_registers": modbus_table,
     }

@@ -104,27 +104,38 @@ Settings read directly from the inverter's EEPROM:
 | **Battery Equalization Voltage** | `58.4 V` | `4549` |
 | **Battery Equalized Time / Timeout / Interval** | `60 min` / `120 min` / `30 day` | `4550` / `4551` / `4552` |
 
-### System Flags & Protections (`Register 4535` Bitmask — Screenshot Verified!)
-> **Important Quirk Confirmed on `POW-HVM6.2M-48V-N` (`devcode=2477`):** Raw `Reg 4535` is `0x0164` (`0b0000_0001_0110_0100`, **4 bits set**: bits `2, 5, 6, 8`), matching the **exact 4 `Enable` toggles** in SmartESS Device Control. Eybond's `queryDeviceLastData` cloud parser uses a different bit layout and mislabels several flags (e.g., showing `Buzzer Alarm` and `Equalization Immediately` as `Enable` when they are actually `Prohibited`). Always trust SmartESS **Device Control** (`queryDeviceCtrlValue`) for boolean flags.
+### System Flags & Protections (`Register 4535` Bitmask — Hardware Verified `0x0164 → 0x01FC`!)
+> **Hardware Proof (`POW-HVM6.2M-48V-N`, `devcode=2477`):** When Programs `06`, `07`, and `23` were enabled via SmartESS on `2026-12-27`, raw `Reg 4535` transitioned cleanly from **`0x0164`** (`0b0000_0001_0110_0100`, 4 bits set) to **`0x01FC`** (`0b0000_0001_1111_1100`, **7 bits set**; `XOR = 0x0098` = bits `3, 4, 7`). Eybond's `queryDeviceLastData` parser suffers from an inverted bitmask bug and falsely displays `Prohibited` — **HELIOS SCADA decodes `Reg 4535` directly from raw Modbus (`decode_reg4535_flags`)** for 100% accurate live status.
 
-| Setting | True Value (SmartESS Control) | `queryDeviceLastData` (Buggy) |
-|---|---|---|
-| **Buzzer Alarm** | **`Prohibited`** | ~~`Enable`~~ *(mismatch)* |
-| **Beeps While Primary Source Interrupt** | **`Enable`** ✅ | ~~`Prohibited`~~ *(mismatch)* |
-| **LCD Backlight** | **`Enable`** ✅ | ~~`Prohibited`~~ *(mismatch)* |
-| **Return To The Main LCD Page** | **`Enable`** ✅ | ~~`Prohibited`~~ *(mismatch)* |
-| **Power Saving Mode** | **`Prohibited`** | `Prohibited` |
-| **Over Temperature Auto Restart** | **`Prohibited`** | `Prohibited` |
-| **Record Fault Code** | **`Enable`** ✅ | ~~`Prohibited`~~ *(mismatch)* |
-| **Restore Defaults** | **`Prohibited`** | — |
-| **Battery Equalization** | **`Prohibited`** | `Prohibited` |
-| **Battery Equalization Activated Immediately** | **`Prohibited`** | ~~`Enable`~~ *(mismatch)* |
-| **Overload Auto Restart** | **`Prohibited`** | `Prohibited` |
-| **Transfer To Bypass Overload** | **`Prohibited`** | `Prohibited` |
+| Manual Prog | Setting | Reg 4535 Bit | Active State (`0x01FC`) |
+|---|---|---|---|
+| **Prog 18** | **Buzzer Alarm** | Bit 0 | `Disabled` (`bOF`) |
+| — | **Power Saving Mode** | Bit 1 | `Disabled` |
+| **Prog 20** | **LCD Backlight** | Bit 2 | **`Enabled` (`LON`)** ✅ |
+| **Prog 06** | **Overload Auto Restart** | Bit 3 | **`Enabled` (`LtE`)** ✅ *(Updated 2026-12-27)* |
+| **Prog 07** | **Over-Temperature Auto Restart** | Bit 4 | **`Enabled` (`ttE`)** ✅ *(Updated 2026-12-27)* |
+| **Prog 22** | **Beeps While Primary Source Interrupt** | Bit 5 | **`Enabled` (`AON`)** ✅ |
+| **Prog 19** | **Auto Return To Main LCD Screen** | Bit 6 | **`Enabled` (`ESP`)** ✅ |
+| **Prog 23** | **Overload Bypass (Transfer to Grid)** | Bit 7 | **`Enabled` (`byE`)** ✅ *(Updated 2026-12-27)* |
+| **Prog 25** | **Record Fault Code** | Bit 8 | **`Enabled` (`FEN`)** ✅ |
+| **Prog 30** | **Battery Equalization** | Bit 9 | `Disabled` (`EdS`) |
+| **Prog 36** | **Equalization Activated Immediately** | Bit 10 | `Disabled` (`AdS`) |
 
-> **Configuration Notes:**
-> - **Smart Battery Guard Alignment:** Because this unit's comeback-to-utility voltage is `43.0V` and low-cutoff is `40.0V` (and resting voltage at 66% SOC is `46.8V`), the Render Smart Battery Guard defaults are calibrated to **`BATTERY_MIN_SOC = 25%`** and **`BATTERY_MIN_VOLTAGE = 44.0V`**.
-> - **Auto-Restart Checks:** `Overload Auto Restart`, `Over Temperature Auto Restart`, and `Transfer To Bypass Overload` are all currently **`Prohibited`**. If you want unattended automatic recovery after an overload or overheat trip (or automatic bypass to Grid on overload), you can toggle them to `Enable` in SmartESS Device Control.
+### Local HMI-Only Parameters & Operating Mode #4: Grid-Tie (Manual Rev 1227, Sec 5.4 / Table 5)
+> The Eybond Wi-Fi logger polls only Modbus block `4501–4561`. Programs **`37, 38, 39, 41, 42`** and **`PV NTC Temperature`** are **Local HMI Only (Telemetry Unavailable via Cloud API)**:
+
+| Manual Prog | Parameter | Local HMI Value | Factory Default | Allowed Range | Telemetry Status |
+|---|---|---|---|---|---|
+| **Prog 37** | **GRID-tie Operation (Mode #4)** | **`HYd` (Hybrid Feed-in)** | `OFF` (Off-Grid) | `OFF` / `HYd` | `LOCAL HMI ONLY — NO API` |
+| **Prog 38** | **GRID-tie Max Feed-in Current** | **`18–22 A` (~4.1–5.1 kW)** | `10 A` | `2 A – 26.9 A` (`2A` step) | `LOCAL HMI ONLY — NO API` |
+| **Prog 39** | **RGB LED Pattern Light** | `LON` (On) | `LON` (On) | `LON` / `LOF` | `LOCAL HMI ONLY — NO API` |
+| **Prog 41** | **Dual Output (Smart Secondary Load)** | `L2F` (Disabled) | `L2F` (Disabled) | `L2F` / `L2O` (`2,066 W` max) | `LOCAL HMI ONLY — NO API` |
+| **Prog 42** | **Dual Output Cut-off Voltage** | `44.0 V` | `44.0 V` | `40.0 V – 52.0 V` (`0.1V` step) | `LOCAL HMI ONLY — NO API` |
+
+**Official Grid-Tie Electrical Ratings (Manual Table 5, 6.2kW Model):**
+- Feed-in Grid Voltage Window: **`195 – 253 VAC`** | Frequency: **`49 – 51 Hz (±1 Hz)`**
+- Max Nominal Feed-in Current: **`26.9 A`** | Power Factor: **`> 0.99`** | Peak DC/AC Efficiency: **`97%`**
+- **Maintenance Requirement (Manual Sec 6, p. 30):** Factory **Anti-Dust Kit** side foam filters (secured by 2 top screws) **must be cleaned every 1 month**.
 
 ---
 

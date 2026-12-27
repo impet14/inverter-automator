@@ -65,6 +65,10 @@ services:
         value: "4.20"
       - key: BATTERY_CAPACITY_KWH
         value: "5.12"
+      - key: LOCAL_GRID_TIE_MODE
+        value: "HYd"
+      - key: LOCAL_GRID_TIE_CURRENT_A
+        value: "18–22 A"
       - key: SHINEMONITOR_COMPANY_KEY
         value: "bnrl_frRFjEz8Mkn"
       - key: SHINEMONITOR_BASE_URL

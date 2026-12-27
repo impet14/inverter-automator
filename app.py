@@ -839,6 +839,10 @@ def get_energy_economics():
         "est_autonomy_hours": autonomy_hours,
         "inverter_rgb_mode": rgb_mode,
         "inverter_rgb_label": rgb_label,
+        "grid_tie_mode": os.environ.get("LOCAL_GRID_TIE_MODE", "HYd").strip() or "HYd",
+        "grid_tie_current_a": os.environ.get("LOCAL_GRID_TIE_CURRENT_A", "18–22 A").strip() or "18–22 A",
+        "est_grid_export_w": float(t.get("est_grid_export_w") or 0.0),
+        "est_grid_export_a": float(t.get("est_grid_export_a") or 0.0),
     }
 
 

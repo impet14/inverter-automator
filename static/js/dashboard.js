@@ -292,14 +292,16 @@
         ],
       },
       grid: {
-        kicker: 'UTILITY MAINS INTERFACE',
+        kicker: 'UTILITY MAINS & GRID-TIE (MODE #4)',
         title: 'Utility Power Grid',
         rows: [
           ['Grid Connection', t.grid_online === true ? 'ONLINE' : (t.grid_online === false ? 'OFFLINE' : 'UNKNOWN')],
           ['AC Input Voltage', `${fmtNum(t.grid_voltage, 1)} V AC`],
           ['AC Input Frequency', `${fmtNum(t.grid_frequency, 1)} Hz`],
+          ['Grid-Tie Mode (Prog 37)', `${econ.grid_tie_mode || 'HYd'} (Local HMI Only)`],
+          ['Feed-in Limit (Prog 38)', `${econ.grid_tie_current_a || '18–22 A'} (Local HMI Only)`],
+          ['Est. Grid Export Now', (econ.est_grid_export_w || 0) > 100 ? `~${fmtNum(econ.est_grid_export_w)} W (~${fmtNum(econ.est_grid_export_a, 1)} A)` : '0 W (No Surplus)'],
           ['Active Warnings', `${warn.count || 0} Active`],
-          ['Outage Alert Guard', guards.grid_alert_enabled ? 'ENABLED' : 'DISABLED'],
           ['Tariff Rate Used', `฿${fmtNum(econ.electricity_rate_thb ?? 4.2, 2)} / kWh`],
         ],
       },
@@ -541,9 +543,21 @@
     setText('lblFlowPv', `${fmtNum(pvW)} W`);
 
     const workLower = String(t.working_state || '').toLowerCase();
+    const expW = Number(t.est_grid_export_w || econ.est_grid_export_w || 0);
+    const expA = Number(t.est_grid_export_a || econ.est_grid_export_a || 0);
     const gridActive = gridOnline && (workLower.includes('line') || (pvW < loadW && disA < 0.5));
-    if (pGrid) pGrid.setAttribute('class', `bus-flow flow-grid ${gridActive ? '' : 'idle'}`);
-    setText('lblFlowGrid', gridOnline ? `${fmtNum(t.grid_voltage, 0)} V` : 'OFFLINE');
+    if (pGrid) {
+      if (gridOnline && expW > 100) {
+        pGrid.setAttribute('class', 'bus-flow flow-export reverse');
+        pGrid.style.animationDuration = expW > 2500 ? '0.7s' : '1.1s';
+        setText('lblFlowGrid', `EXP ~${fmtNum(expW)} W`);
+        setText('nodeGridStatus', `EXP ~${fmtNum(expW / 1000, 1)}kW`);
+        setText('nodeGridWarn', `Grid-Tie ~${fmtNum(expA, 1)}A • ${warn.count || 0} Warn`);
+      } else {
+        pGrid.setAttribute('class', `bus-flow flow-grid ${gridActive ? '' : 'idle'}`);
+        setText('lblFlowGrid', gridOnline ? `${fmtNum(t.grid_voltage, 0)} V` : 'OFFLINE');
+      }
+    }
 
     if (pLoad) {
       pLoad.setAttribute('class', `bus-flow flow-load ${loadW > 10 ? '' : 'idle'}`);
@@ -1010,15 +1024,99 @@
     const d = state.hardwareData;
     if (!d) return;
     const q = ($('hwSearch') ? $('hwSearch').value : '').trim().toLowerCase();
+    const statusFilter = $('hwStatusFilter') ? $('hwStatusFilter').value : '';
     const dev = d.device || {};
 
+    setText('cntPrograms', String(d.lcd_program_count ?? (d.lcd_programs || []).length));
     setText('cntParams', String(d.param_count ?? 0));
     setText('cntModbus', String(d.modbus_count ?? 0));
     setText('hwMetaSn', `SN: ${dev.sn || '--'}`);
     setText('hwMetaPn', `PN: ${dev.pn || '--'}`);
     setText('hwMetaDev', `DEVCODE: ${dev.devcode || '--'} / ADDR: ${dev.devaddr || '--'}`);
+    setText('hwMetaReg4535', `Reg 4535: ${d.reg4535_hex || '--'}`);
     setText('hwMetaTs', `Synced: ${d.timestamp || 'Live'}`);
 
+    // Tab 1: Complete Official Manual 32-Program Matrix (00..42)
+    const pBody = $('hwProgramsBody');
+    if (pBody) {
+      pBody.textContent = '';
+      const progs = (d.lcd_programs || []).filter((p) => {
+        if (statusFilter === 'live' && p.telemetry_status === 'local_hmi_only') return false;
+        if (statusFilter === 'local_hmi_only' && p.telemetry_status !== 'local_hmi_only') return false;
+        if (!q) return true;
+        return (
+          String(p.program).toLowerCase().includes(q) ||
+          String(p.category).toLowerCase().includes(q) ||
+          String(p.name).toLowerCase().includes(q) ||
+          String(p.value).toLowerCase().includes(q) ||
+          String(p.modbus_reg).toLowerCase().includes(q) ||
+          String(p.notes || '').toLowerCase().includes(q)
+        );
+      });
+      if (!progs.length) {
+        const tr = document.createElement('tr');
+        const td = elWithText('td', 'empty-cell', 'No manual parameters match the active filter.');
+        td.colSpan = 7;
+        tr.appendChild(td);
+        pBody.appendChild(tr);
+      } else {
+        progs.forEach((p) => {
+          const tr = document.createElement('tr');
+          if (p.program === '37' || p.program === '38') tr.className = 'row-highlight';
+          tr.appendChild(elWithText('td', 'mono-sm', `P${p.program}`));
+          tr.appendChild(elWithText('td', 'mono-xs', p.category || ''));
+          const tdName = document.createElement('td');
+          tdName.appendChild(elWithText('div', '', p.name || ''));
+          if (p.notes) tdName.appendChild(elWithText('div', 'mono-xs', p.notes));
+          tr.appendChild(tdName);
+          tr.appendChild(elWithText('td', 'mono-sm', p.value || '--'));
+          const tdRange = document.createElement('td');
+          tdRange.appendChild(elWithText('div', 'mono-xs', `Def: ${p.default_val || '--'}`));
+          tdRange.appendChild(elWithText('div', 'mono-xs', p.range || ''));
+          tr.appendChild(tdRange);
+          tr.appendChild(elWithText('td', 'mono-xs', p.modbus_reg || '--'));
+
+          const tdSt = document.createElement('td');
+          const stMap = {
+            live_cloud: ['LIVE TELEMETRY', 'chip-emerald'],
+            modbus_decoded: ['MODBUS DECODED', 'chip-sky'],
+            local_hmi_only: ['LOCAL HMI ONLY — NO API', 'chip-neutral'],
+            pending: ['TELEMETRY PENDING', 'chip-amber'],
+          };
+          const [stLbl, stCls] = stMap[p.telemetry_status] || ['UNSPECIFIED', 'chip-neutral'];
+          tdSt.appendChild(elWithText('span', `chip ${stCls}`, stLbl));
+          tr.appendChild(tdSt);
+          pBody.appendChild(tr);
+        });
+      }
+    }
+
+    // Grid-Tie Specifications (Manual Table 5)
+    const gtBox = $('hwGridTieSpecs');
+    if (gtBox) {
+      renderKvGrid(gtBox, (d.grid_tie_specs || []).map((s) => [s.name, s.val]));
+    }
+
+    // Local HMI-Only Sensors & Protocol Boundaries
+    const lsBox = $('hwLocalSensors');
+    if (lsBox) {
+      lsBox.textContent = '';
+      (d.local_hmi_sensors || []).forEach((s) => {
+        const item = document.createElement('div');
+        item.className = 'event-item';
+        const top = document.createElement('div');
+        top.className = 'event-top';
+        top.appendChild(elWithText('strong', 'mono-sm', s.name || ''));
+        const badgeCls = s.status === 'estimated' ? 'chip-amber' : 'chip-neutral';
+        const badgeTxt = s.status === 'estimated' ? 'DERIVED ESTIMATE' : 'LOCAL HMI ONLY';
+        top.appendChild(elWithText('span', `chip ${badgeCls}`, badgeTxt));
+        item.appendChild(top);
+        item.appendChild(elWithText('div', 'event-msg', `${s.manual_ref || ''} — ${s.notes || ''}`));
+        lsBox.appendChild(item);
+      });
+    }
+
+    // Tab 2: Live Categorized Cloud + True Reg 4535 Parameters
     const grid = $('hwCategoriesGrid');
     if (grid) {
       grid.textContent = '';
@@ -1055,6 +1153,7 @@
       if (!shown) grid.appendChild(elWithText('div', 'panel empty-state', 'No matching parameters.'));
     }
 
+    // Tab 4: Raw Modbus Registers + Official Fault & Warning Tables
     const mBody = $('hwModbusBody');
     if (mBody) {
       mBody.textContent = '';
@@ -1080,6 +1179,30 @@
           mBody.appendChild(tr);
         });
       }
+    }
+
+    const fBody = $('hwFaultCodesBody');
+    if (fBody) {
+      fBody.textContent = '';
+      (d.fault_codes || []).forEach((f) => {
+        const tr = document.createElement('tr');
+        if (f.code === '02') tr.className = 'row-highlight';
+        tr.appendChild(elWithText('td', 'mono-sm', `ERR ${f.code}`));
+        tr.appendChild(elWithText('td', '', f.event || ''));
+        fBody.appendChild(tr);
+      });
+    }
+
+    const wBody = $('hwWarningCodesBody');
+    if (wBody) {
+      wBody.textContent = '';
+      (d.warning_codes || []).forEach((w) => {
+        const tr = document.createElement('tr');
+        tr.appendChild(elWithText('td', 'mono-sm', `WARN ${w.code}`));
+        tr.appendChild(elWithText('td', '', w.event || ''));
+        tr.appendChild(elWithText('td', 'mono-xs', w.alarm || ''));
+        wBody.appendChild(tr);
+      });
     }
   }
 
@@ -1245,11 +1368,15 @@
       btn.addEventListener('click', () => {
         const target = btn.dataset.hwtab;
         document.querySelectorAll('.tab-btn').forEach((b) => b.classList.toggle('active', b === btn));
-        $('hwPanelParams').classList.toggle('active', target === 'params');
-        $('hwPanelControls').classList.toggle('active', target === 'controls');
-        $('hwPanelModbus').classList.toggle('active', target === 'modbus');
+        if ($('hwPanelPrograms')) $('hwPanelPrograms').classList.toggle('active', target === 'programs');
+        if ($('hwPanelParams')) $('hwPanelParams').classList.toggle('active', target === 'params');
+        if ($('hwPanelControls')) $('hwPanelControls').classList.toggle('active', target === 'controls');
+        if ($('hwPanelModbus')) $('hwPanelModbus').classList.toggle('active', target === 'modbus');
       });
     });
+    if ($('hwStatusFilter')) {
+      $('hwStatusFilter').addEventListener('change', renderHardware);
+    }
     if ($('hwSearch')) {
       $('hwSearch').addEventListener('input', () => {
         renderHardware();
