@@ -428,7 +428,7 @@ class InverterDatabase:
             try:
                 cur = conn.cursor()
                 cur.execute(
-                    f"SELECT * FROM daily_summaries ORDER BY date DESC LIMIT {p}",
+                    f"SELECT * FROM daily_summaries WHERE samples > 0 ORDER BY date DESC LIMIT {p}",
                     (limit,)
                 )
                 return [self._row_to_dict(cur, r) for r in cur.fetchall()]

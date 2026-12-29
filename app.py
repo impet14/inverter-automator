@@ -1,7 +1,8 @@
 import os
+import math
 import logging
 import time
-from datetime import datetime
+from datetime import datetime, date
 from collections import deque
 import threading
 import pytz
@@ -57,10 +58,16 @@ TEMP_WARNING_C = float(os.environ.get("TEMP_WARNING_C", "75.0"))
 TEMP_CRITICAL_C = float(os.environ.get("TEMP_CRITICAL_C", "85.0"))
 TEMP_COOLDOWN_MIN = int(os.environ.get("TEMP_COOLDOWN_MIN", "30"))
 
-# Energy Economics & Sustainability (Thailand defaults; 4x12V 200Ah GEL = 9.60 kWh nominal)
+# Energy Economics, Asset Metadata & Maintenance (4x12V 200Ah GEL = 9.60 kWh nominal)
 ELECTRICITY_RATE_THB = float(os.environ.get("ELECTRICITY_RATE_THB", "4.20"))
 CO2_FACTOR_KG_PER_KWH = float(os.environ.get("CO2_FACTOR_KG_PER_KWH", "0.4999"))
 BATTERY_CAPACITY_KWH = float(os.environ.get("BATTERY_CAPACITY_KWH", "9.60"))
+BATTERY_AH = float(os.environ.get("BATTERY_AH", "200.0"))
+BATTERY_SERIES_COUNT = int(os.environ.get("BATTERY_SERIES_COUNT", "4"))
+PV_CAPACITY_KWP = float(os.environ.get("PV_CAPACITY_KWP", "5.50"))
+PLANT_INSTALL_DATE = os.environ.get("PLANT_INSTALL_DATE", "2025-06-08").strip() or "2025-06-08"
+LAST_FILTER_CLEAN_DATE = os.environ.get("LAST_FILTER_CLEAN_DATE", "2026-12-27").strip() or "2026-12-27"
+FILTER_CLEAN_INTERVAL_DAYS = int(os.environ.get("FILTER_CLEAN_INTERVAL_DAYS", "30"))
 
 API_KEY = os.environ.get("API_KEY", "").strip()
 
@@ -461,8 +468,10 @@ def backfill_date_from_cloud(date_str: str) -> dict:
         return {"success": False, "error": "Dynamic auth required for cloud history backfill"}
     hist = inverter_control.fetch_day_history(date_str=date_str, tz_name=TIMEZONE_NAME)
     if hist.get("success"):
-        inserted = db.bulk_backfill_telemetry(hist.get("records") or [])
-        db.upsert_daily_summary(date_str, solar_kwh=hist.get("solar_kwh"))
+        recs = hist.get("records") or []
+        inserted = db.bulk_backfill_telemetry(recs)
+        if recs:
+            db.upsert_daily_summary(date_str, solar_kwh=hist.get("solar_kwh"))
         return {"success": True, "date": date_str, "backfilled": inserted, "solar_kwh": hist.get("solar_kwh", 0.0)}
     return hist
 
@@ -519,6 +528,7 @@ def refresh_telemetry_and_monitor(run_guards: bool = True) -> dict:
         "temperature": get_temp_summary(),
         "daily_energy": latest_daily_energy,
         "economics": get_energy_economics(),
+        "engineering": get_engineering_kpis(),
         "notifications": inverter_control.get_notification_status(),
         "warnings": latest_warnings,
     }
@@ -846,6 +856,174 @@ def get_energy_economics():
     }
 
 
+def get_engineering_kpis():
+    """
+    Comprehensive SCADA Engineering Telemetry & Asset Metadata:
+      - AC Power Quality (Power Factor, Reactive VAR, Output Current A, Grid Deviation)
+      - 4x12V 200Ah GEL Battery Health (Per-12V Block V, Per-2V Cell V, C-Rate, DoD %)
+      - Solar Performance (Specific Yield kWh/kWp = Peak Sun Hours, Multi-Day Monthly/Annual THB Projections)
+      - Thermal Headroom to ERR 02 (95°C) & 30-Day Anti-Dust Filter Maintenance Countdown
+      - Complete Asset & Protocol Metadata
+    """
+    with state_lock:
+        t = latest_telemetry or {}
+        e = latest_daily_energy or {}
+        tp = dict(temp_stats)
+
+    now_dt = datetime.now(TIMEZONE)
+    today_d = now_dt.date()
+
+    # 1. AC Power Quality
+    load_w = float(t.get("load_power") or 0.0)
+    load_va = float(t.get("load_apparent_power") or 0.0)
+    out_v = float(t.get("output_voltage") or 230.0)
+    grid_v = t.get("grid_voltage")
+    grid_hz = t.get("grid_frequency")
+
+    reactive_var = round(math.sqrt(max(0.0, (load_va ** 2) - (load_w ** 2))), 0) if load_va > load_w else 0.0
+    pf = round(min(1.0, load_w / load_va), 2) if load_va > 5.0 else (1.0 if load_w > 0 else None)
+    ac_out_a = round(load_va / out_v, 2) if (load_va > 0 and out_v > 50.0) else 0.0
+    grid_dev_v = round(float(grid_v) - 230.0, 1) if (grid_v is not None and float(grid_v) > 50.0) else None
+    grid_dev_hz = round(float(grid_hz) - 50.0, 2) if (grid_hz is not None and float(grid_hz) > 10.0) else None
+
+    # 2. 4x12V 200Ah GEL Storage Health
+    batt_v = t.get("battery_voltage")
+    soc = t.get("battery_soc")
+    chg_a = float(t.get("battery_charge_current") or 0.0)
+    dis_a = float(t.get("battery_discharge_current") or 0.0)
+    v_per_block = round(float(batt_v) / max(1, BATTERY_SERIES_COUNT), 2) if batt_v is not None else None
+    v_per_cell = round(float(batt_v) / (max(1, BATTERY_SERIES_COUNT) * 6), 3) if batt_v is not None else None
+    batt_power_w = round((chg_a - dis_a) * float(batt_v or 48.0), 0)
+    c_rate = round(max(chg_a, dis_a) / max(1.0, BATTERY_AH), 3)
+    dod_pct = max(0, min(100, 100 - int(soc))) if soc is not None else None
+    usable_kwh = round((max(0.0, float(soc) - float(BATTERY_MIN_SOC)) / 100.0) * BATTERY_CAPACITY_KWH, 2) if soc is not None else None
+
+    if batt_v is None:
+        gel_state = "Pending"
+    elif float(batt_v) >= 56.0:
+        gel_state = "Bulk / Absorption"
+    elif float(batt_v) >= 53.6:
+        gel_state = "Float Maintenance"
+    elif float(batt_v) >= 48.0:
+        gel_state = "Healthy Reserve"
+    elif float(batt_v) >= 45.0:
+        gel_state = "Moderate Discharge"
+    else:
+        gel_state = "Deep Discharge Guard"
+
+    # 3. PV Performance & Multi-Day Supabase Projections
+    today_kwh = float(e.get("kwh") or 0.0)
+    pv_w = float(t.get("pv_power") or 0.0)
+    pv_v = float(t.get("pv_voltage") or 0.0)
+    pv_a = float(t.get("pv_current") or (round(pv_w / pv_v, 1) if pv_v > 10.0 else 0.0))
+    specific_yield = round(today_kwh / max(0.1, PV_CAPACITY_KWP), 2)
+
+    summaries = db.get_daily_summaries(limit=30)
+    valid_days = [s for s in summaries if (s.get("samples") or 0) > 20 and (s.get("solar_kwh") or 0) > 0]
+    cum_kwh = round(sum(float(s.get("solar_kwh") or 0.0) for s in valid_days), 2)
+    avg_daily_kwh = round(cum_kwh / len(valid_days), 2) if valid_days else round(today_kwh, 2)
+    proj_monthly_kwh = round(avg_daily_kwh * 30.0, 1)
+    proj_monthly_thb = round(proj_monthly_kwh * ELECTRICITY_RATE_THB, 0)
+    proj_annual_thb = round(avg_daily_kwh * 365.0 * ELECTRICITY_RATE_THB, 0)
+    trees_equiv = round((avg_daily_kwh * 365.0 * CO2_FACTOR_KG_PER_KWH) / 21.0, 1)
+
+    # 4. Thermal Headroom & 30-Day Anti-Dust Kit Maintenance
+    cur_t = tp.get("current_c")
+    min_t = tp.get("min_today_c")
+    max_t = tp.get("max_today_c")
+    headroom_err02 = round(95.0 - float(cur_t), 1) if cur_t is not None else None
+    thermal_swing = round(float(max_t) - float(min_t), 1) if (max_t is not None and min_t is not None) else None
+
+    try:
+        clean_d = date.fromisoformat(LAST_FILTER_CLEAN_DATE[:10])
+        days_since_clean = max(0, (today_d - clean_d).days)
+    except Exception:
+        days_since_clean = 0
+    days_remaining = FILTER_CLEAN_INTERVAL_DAYS - days_since_clean
+    if days_remaining <= 0:
+        filter_status = "OVERDUE"
+    elif days_remaining <= 5:
+        filter_status = "DUE SOON"
+    else:
+        filter_status = "OPTIMAL"
+
+    try:
+        inst_d = date.fromisoformat(PLANT_INSTALL_DATE[:10])
+        age_days = max(0, (today_d - inst_d).days)
+    except Exception:
+        age_days = None
+
+    return {
+        "power_quality": {
+            "load_active_w": round(load_w, 0),
+            "load_apparent_va": round(load_va, 0),
+            "load_reactive_var": reactive_var,
+            "power_factor": pf,
+            "ac_output_current_a": ac_out_a,
+            "grid_voltage_deviation_v": grid_dev_v,
+            "grid_freq_deviation_hz": grid_dev_hz,
+            "inverter_utilization_pct": round((load_w / 6200.0) * 100.0, 1),
+        },
+        "battery_engineering": {
+            "chemistry": "VRLA GEL (4×12V 200Ah)",
+            "series_blocks": BATTERY_SERIES_COUNT,
+            "nominal_kwh": BATTERY_CAPACITY_KWH,
+            "bank_ah": BATTERY_AH,
+            "voltage_per_12v_block": v_per_block,
+            "voltage_per_2v_cell": v_per_cell,
+            "battery_power_w": batt_power_w,
+            "c_rate": c_rate,
+            "dod_pct": dod_pct,
+            "usable_kwh_to_guard": usable_kwh,
+            "gel_health_state": gel_state,
+        },
+        "pv_performance": {
+            "installed_kwp": PV_CAPACITY_KWP,
+            "pv_current_a": pv_a,
+            "specific_yield_kwh_kwp": specific_yield,
+            "peak_sun_hours_eq": specific_yield,
+            "recorded_days": len(valid_days),
+            "cumulative_recorded_kwh": cum_kwh,
+            "avg_daily_kwh": avg_daily_kwh,
+            "projected_monthly_kwh": proj_monthly_kwh,
+            "projected_monthly_thb": proj_monthly_thb,
+            "projected_annual_thb": proj_annual_thb,
+            "annual_trees_equivalent": trees_equiv,
+        },
+        "thermal_maintenance": {
+            "headroom_to_err02_c": headroom_err02,
+            "daily_thermal_swing_c": thermal_swing,
+            "bus_voltage_v": tp.get("bus_voltage"),
+            "bus_health": "Nominal (320–500V)" if tp.get("bus_voltage") and 320 <= tp["bus_voltage"] <= 500 else "Check",
+            "last_filter_clean_date": LAST_FILTER_CLEAN_DATE,
+            "filter_interval_days": FILTER_CLEAN_INTERVAL_DAYS,
+            "filter_days_since_clean": days_since_clean,
+            "filter_days_remaining": days_remaining,
+            "filter_status": filter_status,
+        },
+        "asset_metadata": {
+            "model": "PowMr POW-HVM6.2M-48V-N",
+            "rated_ac_w": 6200,
+            "max_pv_w": 6500,
+            "max_grid_tie_a": 26.9,
+            "plant_id": "5471981",
+            "install_date": PLANT_INSTALL_DATE,
+            "system_age_days": age_days,
+            "firmware_main": "3105",
+            "modbus_bus": "RS232/RS485 • Slave 5 • 2400 baud",
+            "modbus_polled_range": "4501–4561 (61 regs)",
+            "unexposed_local_hmi": [
+                "P37 Grid-Tie Hybrid (HYd)",
+                "P38 Grid-Tie Current (18–22A)",
+                "P39 RGB LED Ring",
+                "P41/P42 Dual Output",
+                "PV MPPT NTC Temp",
+                "Individual Block/Cell Voltages",
+            ],
+        },
+    }
+
+
 def get_guard_config_summary():
     with state_lock:
         return {
@@ -961,6 +1139,7 @@ def api_status():
         "temperature": get_temp_summary(),
         "daily_energy": latest_daily_energy,
         "economics": get_energy_economics(),
+        "engineering": get_engineering_kpis(),
         "notifications": inverter_control.get_notification_status(),
         "warnings": latest_warnings,
         "safety_guards": get_guard_config_summary(),
@@ -995,6 +1174,7 @@ def api_telemetry():
         "temperature": get_temp_summary(),
         "daily_energy": latest_daily_energy,
         "economics": get_energy_economics(),
+        "engineering": get_engineering_kpis(),
         "notifications": inverter_control.get_notification_status(),
         "warnings": latest_warnings,
         "safety_guards": get_guard_config_summary(),

@@ -16,15 +16,13 @@
 - Running at **`88–89°C` daily** leaves only **~6–11°C headroom** before hard shutdown AND accelerates aging of internal electrolytic capacitors and MOSFETs/IGBTs (every `+10°C` roughly halves capacitor lifetime).
 - **Important Note:** Look at your live midday state (`13:15`): `PV = 3,924W`, `Battery = 100% (55.0V, 0A)`, `Load = 124W`, `Grid = 240.6V`. Your inverter is pushing **~3.8 kW** continuously through the MPPT boost + DC-AC inverter bridge (exporting/blending to grid-side loads) during Thailand's hottest ambient midday hours (`33–36°C`).
 
-### Recommended Cooling Action Plan (Ordered by Easiest & Most Effective)
-- [ ] **1. Clean Intake Dust Mesh & Vents Immediately:** Power off or carefully brush/vacuum the anti-dust mesh filter and side/bottom intake grilles on `POW-HVM6.2M-48V-N`. Clogged filters trap 10–15°C of heat.
-- [ ] **2. Verify Both Internal Cooling Fans Spin Freely at Full Speed:** During midday `3–4 kW` solar, listen/feel at the exhaust vents. If one fan is sluggish, noisy, or clogged with dust/insects, replace it before it triggers `Error 01` (Fan Lock) / `Error 02` (Overheat).
-- [ ] **3. Check Mounting Clearances & Sunlight:** Ensure ≥20 cm clearance on left/right sides and ≥50 cm above/below. Make sure direct afternoon sunlight does NOT hit the inverter wall/chassis.
-- [ ] **4. Add an External Cooling Fan (~฿150–300 / $5–$8) *(Highest Impact!)*:**
-  - Mount a quiet 220V AC fan or 12V dual PC fan blowing cool air across the intake/heatsink OR extracting hot air above the top vents.
-  - Can be plugged into a simple smart plug/timer (e.g., ON `10:00–16:00` daily) or thermal switch (`45°C`). Typically drops heatsink temperature by **12–20°C** (`89°C → ~68–74°C`).
-- [ ] **5. Enable `Over Temperature Auto Restart` in SmartESS Control:** Currently `Prohibited`. Enabling it ensures the inverter automatically restarts once cooled if it ever trips `Error 02` while you are away.
-- [ ] **6. Verify Temperature on LCD Screen:** Walk by during midday (`12:00–13:30`) and compare the inverter LCD reading against Dashboard `Reg 4557` (`88–89°C`) to confirm exact calibration.
+### Recommended Cooling Action Plan & Verified Results (`2026-12-28` – `2026-12-29`)
+- [x] **1. Clean Side Anti-Dust Kit Foam Filters & Bottom Fans (Completed `2026-12-27`):** Both side dust nets (2 top screws, Manual Sec 6) and bottom fans were cleaned and verified spinning freely.
+  - **Measured Thermal Result in Supabase:** Midday peak `Reg 4557` temperature dropped from **`89°C` (`2026-12-27`) → `81°C` (`2026-12-28`, `27.91 kWh`) and `82°C` (`2026-12-29`, `28.33 kWh`)** — a **`−7°C to −8°C` improvement**, staying safely below the `85°C` redline!
+  - **Ongoing Care:** HELIOS V3 now tracks a **30-day Anti-Dust Maintenance Countdown** (`LAST_FILTER_CLEAN_DATE=2026-12-27`).
+- [x] **2. Enable `Over Temperature Auto Restart` (Completed — Verified `Reg 4535 = 0x01FC`, Bit 4 = 1).**
+- [ ] **3. Optional Hot-Season Lever (`Program 38` Grid-Tie Current):** Under `P37 = HYd` + `P38 = 18–22 A`, midday exports ~3.7–4.6 kW continuously. If summer peaks return above `85°C`, step `P38` down to `16–18 A` or add a small midday clip-on fan (`11:00–15:00`).
+- [ ] **4. Cross-Check Dual LCD NTC Sensors:** Compare LCD `Inv NTC` (matches `Reg 4557`) and `PV NTC` (Local HMI only) during peak midday sun.
 
 ### Platform Alert Tuning Applied
 - Upgraded Render thermal monitoring to **2-Tier Alerts**:
@@ -44,38 +42,31 @@
   - `47.1V → 69%`, `46.8V → 66%`, `46.4V → 62%`, `46.0V → 58%`, `45.6V → 54%`, `44.8V → 46%`
   - Formula: `SOC % ≈ (V - 40.2) × 10` (so `44.0V ≈ 38%`, `43.0V ≈ 28%`, `42.7V ≈ 25%`, `40.0V = 0%`).
 
-### Action Items
-- [ ] **Confirm Battery Chemistry vs Voltage Settings:** Current EEPROM settings are `Bulk 57.2V`, `Float 55.0V`, `SBU Comeback Utility 43.0V`, `SBU Comeback Battery 55.0V`, `Low Cutoff 40.0V`. Verify these match your exact battery pack datasheet (e.g., Li-ion 14S/15S vs LiFePO4 16S vs Lead-Acid).
-- [ ] **Tune `BATTERY_MIN_VOLTAGE` if Desired:** Current Render Smart Battery Guard is **`BATTERY_MIN_SOC = 25%`** and **`BATTERY_MIN_VOLTAGE = 44.0V`** (~38% SOC). Because it only triggers in **SBU / Battery Mode**, it will never false-trigger in `SOLAR / Line Mode`. Lower `BATTERY_MIN_VOLTAGE` to `43.5` in Render Environment if you want deeper SBU discharge before auto-switching.
+### Action Items — Confirmed Bank: `4 × 12V 200Ah VRLA GEL` (`9.60 kWh` Nominal)
+- [x] **Battery Chemistry & Capacity Confirmed:** `4 × 12V 200Ah GEL` (`9.60 kWh`), calibrated in HELIOS V3 (`BATTERY_CAPACITY_KWH=9.60`, `BATTERY_AH=200`). `P02 Max Charge = 30 A (0.15C)` and `P30 Equalization = Disabled` are textbook optimal for GEL.
+- [ ] **Lower Float Voltage (`P27`): `55.0V → 54.0–54.4V` (`13.50–13.60V/batt`)** and match `P13 Comeback Battery → 54.0V` to prevent sealed GEL dry-out in Thailand heat (`30–38°C`).
+- [ ] **Refine Bulk Voltage (`P26`): `57.2V → 56.4–56.8V` (`14.10–14.20V/batt`)** for tropical GEL longevity.
+- [ ] **Raise Low DC Cut-off (`P29`): `40.0V → 42.0V` (`10.5V/batt`)** to prevent deep sulfation during grid outages (and optionally raise `P12 SBU Utility Comeback` from `43.0V → 45.0–46.0V` to roughly double GEL cycle life).
 
 ---
 
-## 3. 🛡️ Inverter Protection Flags (SmartESS Device Control)
+## 3. 🛡️ Inverter Protection Flags (SmartESS Device Control — COMPLETED ✅)
 
-Verified directly from your SmartESS Device Control screenshot (`Reg 4535 = 0x0164`):
-- `Record Fault Code` = **`Enable`** ✅
-- `LCD Backlight` = **`Enable`** ✅
-- `Beeps While Primary Source Interrupt` = **`Enable`** ✅
-- `Return To The Main LCD Page` = **`Enable`** ✅
-- **`Overload Auto Restart`** = **`Prohibited`** ⚠️
-- **`Over Temperature Auto Restart`** = **`Prohibited`** ⚠️
-- **`Transfer To Bypass Overload`** = **`Prohibited`** ⚠️
-
-### Action Items
-- [ ] **Consider Enabling `Transfer To Bypass Overload`:** Allows sudden appliance surges to fall back seamlessly to Grid instead of cutting power to your home.
-- [ ] **Consider Enabling `Overload Auto Restart` & `Over Temperature Auto Restart`:** Ensures automatic recovery if a trip occurs when nobody is home.
+Verified live via Modbus EEPROM diff (`Reg 4535: 0x0164 → 0x01FC`, 7 bits active):
+- [x] **`P06` Overload Auto Restart** = **`Enabled`** ✅ (Bit 3)
+- [x] **`P07` Over-Temperature Auto Restart** = **`Enabled`** ✅ (Bit 4)
+- [x] **`P23` Overload Bypass (Transfer to Grid)** = **`Enabled`** ✅ (Bit 7)
+- [x] **`P25` Record Fault Code** = **`Enabled`** ✅ (Bit 8)
+- [x] **`P19 / P20 / P22`** Auto Return LCD / Backlight / Primary Interrupt Beep = **`Enabled`** ✅
+- [ ] *(Optional)* Change **`P10` Output Voltage** from `220 VAC → 230 VAC` to match Thailand `235–240V` mains with a smaller transfer step.
 
 ---
 
-## 4. 💾 Database Persistence & Zero-Cost ($0/mo) Cloud Options
+## 4. 💾 Database Persistence & Unlimited Free Alerts (COMPLETED ✅)
 
-- **Current Built-In Mode ($0/mo, zero setup):**
-  - Local **SQLite (`data/inverter.db`)** persists all 5-minute telemetry snapshots (including `Reg 4557` temperature!), daily summaries, and audit logs continuously while Render is kept alive by UptimeRobot.
-  - On any Render redeploy (which resets local ephemeral disk), the platform **automatically backfills 24-hour historical power/battery/grid data from Eybond Cloud (`queryDeviceDataOneDay`)** so charts are never empty!
-- **Optional Permanent Multi-Year Cloud DB Upgrade ($0/mo Forever):**
-  - [ ] Create a free PostgreSQL database on **[Neon.tech](https://neon.tech)** (0.5 GB free forever, no credit card) or **[Supabase](https://supabase.com)** (500 MB free forever).
-  - [ ] Copy the connection string into Render Environment as **`DATABASE_URL`** (`postgresql://...`).
-  - [ ] `database.py` automatically detects `DATABASE_URL` and switches from SQLite to PostgreSQL — preserving **all `Reg 4557` temperature history and activity logs permanently across redeploys** at **$0/month**!
+- [x] **Supabase Free PostgreSQL (500 MB Forever, $0/mo) Connected:** Live on `aws-0-eu-central-2.pooler.supabase.com/postgres` (`persistent_across_deploys: true`, `964+` telemetry rows & `41+` audit logs retained seamlessly across Render redeploys).
+- [x] **Free Unlimited Telegram Bot (`@impet14_solar_bot`) Connected:** 2-way slash commands (`/status`, `/temp`, `/today`, `/solar`, `/sbu`) + unlimited push notifications active at `$0/mo`.
+- [ ] *(Optional)* Verify `LINE_CRITICAL_ONLY=true` in Render Environment if you want LINE strictly limited to emergencies while Telegram receives all routine updates.
 
 ---
 

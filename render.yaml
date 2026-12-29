@@ -65,6 +65,10 @@ services:
         value: "4.20"
       - key: BATTERY_CAPACITY_KWH
         value: "9.60"
+      - key: PV_CAPACITY_KWP
+        value: "5.50"
+      - key: LAST_FILTER_CLEAN_DATE
+        value: "2026-12-27"
       - key: LOCAL_GRID_TIE_MODE
         value: "HYd"
       - key: LOCAL_GRID_TIE_CURRENT_A

@@ -3,10 +3,10 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>HELIOS SCADA — PowMr POW-HVM6.2M-48V-N Energy Management</title>
+  <title>HELIOS // Industrial Energy SCADA — PowMr POW-HVM6.2M-48V-N</title>
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-  <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;500;600;700&display=swap" rel="stylesheet" />
+  <link href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@400;500;600;700&family=IBM+Plex+Mono:wght@400;500;600;700&display=swap" rel="stylesheet" />
   <link rel="stylesheet" href="{{ url_for('static', filename='css/dashboard.css') }}" />
   <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.7/dist/chart.umd.min.js" defer></script>
   <script>
@@ -20,174 +20,146 @@
 </head>
 <body>
   <!-- =========================================================================
-       UNIFORM VECTOR ICON SPRITE (1.5px stroke precision icons — zero emojis)
+       PRECISION TECHNICAL VECTOR ICON SPRITE (1.5px stroke — zero UI emojis)
   ========================================================================== -->
   <svg xmlns="http://www.w3.org/2000/svg" style="display:none" aria-hidden="true">
     <defs>
-      <symbol id="ico-bolt" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+      <symbol id="ico-bolt" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="square" stroke-linejoin="miter">
         <polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/>
       </symbol>
-      <symbol id="ico-activity" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+      <symbol id="ico-activity" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="square" stroke-linejoin="miter">
         <polyline points="22 12 18 12 15 21 9 3 6 12 2 12"/>
       </symbol>
-      <symbol id="ico-sliders" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+      <symbol id="ico-sliders" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="square">
         <line x1="4" y1="21" x2="4" y2="14"/><line x1="4" y1="10" x2="4" y2="3"/>
         <line x1="12" y1="21" x2="12" y2="12"/><line x1="12" y1="8" x2="12" y2="3"/>
         <line x1="20" y1="21" x2="20" y2="16"/><line x1="20" y1="12" x2="20" y2="3"/>
         <line x1="1" y1="14" x2="7" y2="14"/><line x1="9" y1="8" x2="15" y2="8"/><line x1="17" y1="16" x2="23" y2="16"/>
       </symbol>
-      <symbol id="ico-cpu" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
-        <rect x="4" y="4" width="16" height="16" rx="2"/><rect x="9" y="9" width="6" height="6"/>
+      <symbol id="ico-cpu" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="square">
+        <rect x="4" y="4" width="16" height="16"/><rect x="9" y="9" width="6" height="6"/>
         <line x1="9" y1="1" x2="9" y2="4"/><line x1="15" y1="1" x2="15" y2="4"/>
         <line x1="9" y1="20" x2="9" y2="23"/><line x1="15" y1="20" x2="15" y2="23"/>
         <line x1="20" y1="9" x2="23" y2="9"/><line x1="20" y1="14" x2="23" y2="14"/>
         <line x1="1" y1="9" x2="4" y2="9"/><line x1="1" y1="14" x2="4" y2="14"/>
       </symbol>
-      <symbol id="ico-file" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
-        <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/>
-        <polyline points="14 2 14 8 20 8"/><line x1="16" y1="13" x2="8" y2="13"/><line x1="16" y1="17" x2="8" y2="17"/>
+      <symbol id="ico-file" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="square">
+        <path d="M14 2H6v20h12V8z"/><polyline points="14 2 14 8 20 8"/>
+        <line x1="16" y1="13" x2="8" y2="13"/><line x1="16" y1="17" x2="8" y2="17"/>
       </symbol>
-      <symbol id="ico-shield" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+      <symbol id="ico-shield" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="square">
         <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/>
       </symbol>
-      <symbol id="ico-sun" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+      <symbol id="ico-sun" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="square">
         <circle cx="12" cy="12" r="4"/>
         <line x1="12" y1="2" x2="12" y2="4"/><line x1="12" y1="20" x2="12" y2="22"/>
         <line x1="4.93" y1="4.93" x2="6.34" y2="6.34"/><line x1="17.66" y1="17.66" x2="19.07" y2="19.07"/>
         <line x1="2" y1="12" x2="4" y2="12"/><line x1="20" y1="12" x2="22" y2="12"/>
         <line x1="4.93" y1="19.07" x2="6.34" y2="17.66"/><line x1="17.66" y1="6.34" x2="19.07" y2="4.93"/>
       </symbol>
-      <symbol id="ico-moon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+      <symbol id="ico-moon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="square">
         <path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/>
       </symbol>
-      <symbol id="ico-battery" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
-        <rect x="2" y="7" width="18" height="10" rx="2"/><line x1="22" y1="11" x2="22" y2="13"/>
-        <line x1="6" y1="11" x2="6" y2="13"/><line x1="10" y1="11" x2="10" y2="13"/>
+      <symbol id="ico-battery" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="square">
+        <rect x="2" y="7" width="18" height="10"/><line x1="22" y1="10" x2="22" y2="14"/>
+        <line x1="6" y1="10" x2="6" y2="14"/><line x1="10" y1="10" x2="10" y2="14"/>
       </symbol>
-      <symbol id="ico-thermometer" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+      <symbol id="ico-thermometer" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round">
         <path d="M14 14.76V3.5a2.5 2.5 0 0 0-5 0v11.26a4.5 4.5 0 1 0 5 0z"/>
       </symbol>
-      <symbol id="ico-refresh" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+      <symbol id="ico-refresh" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="square">
         <polyline points="23 4 23 10 17 10"/><path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"/>
       </symbol>
-      <symbol id="ico-download" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
-        <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/>
-        <polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/>
+      <symbol id="ico-download" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="square">
+        <path d="M21 15v4H3v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/>
       </symbol>
-      <symbol id="ico-cloud" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+      <symbol id="ico-cloud" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round">
         <path d="M18 10h-1.26A8 8 0 1 0 9 20h9a5 5 0 0 0 0-10z"/>
       </symbol>
-      <symbol id="ico-send" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+      <symbol id="ico-send" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="square">
         <line x1="22" y1="2" x2="11" y2="13"/><polygon points="22 2 15 22 11 13 2 9 22 2"/>
       </symbol>
-      <symbol id="ico-database" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
-        <ellipse cx="12" cy="5" rx="9" ry="3"/><path d="M21 12c0 1.66-4 3-9 3s-9-1.34-9-3"/>
-        <path d="M3 5v14c0 1.66 4 3 9 3s9-1.34 9-3V5"/>
+      <symbol id="ico-alert" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="square">
+        <path d="M10.29 3.86L1.82 18h20.36L13.71 3.86a2 2 0 0 0-3.42 0z"/>
+        <line x1="12" y1="9" x2="12" y2="13"/><line x1="12" y1="16" x2="12.01" y2="16"/>
       </symbol>
-      <symbol id="ico-bell" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
-        <path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.73 21a2 2 0 0 1-3.46 0"/>
-      </symbol>
-      <symbol id="ico-alert" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
-        <path d="M10.29 3.86L1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"/>
-        <line x1="12" y1="9" x2="12" y2="13"/><line x1="12" y1="17" x2="12.01" y2="17"/>
-      </symbol>
-      <symbol id="ico-key" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+      <symbol id="ico-key" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="square">
         <path d="M21 2l-2 2m-7.61 7.61a5.5 5.5 0 1 1-7.778 7.778 5.5 5.5 0 0 1 7.777-7.777zm0 0L15.5 7.5m0 0l3 3L22 7l-3-3m-3.5 3.5L19 4"/>
       </symbol>
-      <symbol id="ico-menu" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+      <symbol id="ico-menu" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="square">
         <line x1="3" y1="6" x2="21" y2="6"/><line x1="3" y1="12" x2="21" y2="12"/><line x1="3" y1="18" x2="21" y2="18"/>
       </symbol>
-      <symbol id="ico-x" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+      <symbol id="ico-x" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="square">
         <line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/>
       </symbol>
-      <symbol id="ico-chev-l" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+      <symbol id="ico-chev-l" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="square">
         <polyline points="15 18 9 12 15 6"/>
       </symbol>
-      <symbol id="ico-chev-r" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+      <symbol id="ico-chev-r" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="square">
         <polyline points="9 18 15 12 9 6"/>
       </symbol>
-      <symbol id="ico-leaf" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
-        <path d="M11 20A7 7 0 0 1 9.8 6.1C15.5 5 17 4.48 19 2c1 2 2 4.18 2 8 0 5.5-4.78 10-10 10z"/>
-        <path d="M2 21c0-3 1.85-5.36 5.08-6C9.5 14.52 12 13 13 12"/>
+      <symbol id="ico-lock" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="square">
+        <rect x="3" y="11" width="18" height="11"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/>
       </symbol>
-      <symbol id="ico-clock" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
-        <circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/>
-      </symbol>
-      <symbol id="ico-lock" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
-        <rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/>
-      </symbol>
-      <symbol id="ico-radio" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+      <symbol id="ico-radio" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round">
         <circle cx="12" cy="12" r="2"/><path d="M16.24 7.76a6 6 0 0 1 0 8.49m-8.48-.01a6 6 0 0 1 0-8.49m11.31-2.82a10 10 0 0 1 0 14.14m-14.14 0a10 10 0 0 1 0-14.14"/>
       </symbol>
     </defs>
   </svg>
 
   <div class="app-shell">
-    <!-- Mobile Backdrop -->
     <div id="sidebarBackdrop" class="sidebar-backdrop" aria-hidden="true"></div>
 
     <!-- =========================================================================
-         LEFT NAVIGATION RAIL
+         ARCHITECTURAL LEFT NAVIGATION RAIL
     ========================================================================== -->
     <aside id="sidebar" class="sidebar" aria-label="Primary Navigation">
       <div class="brand">
         <div class="brand-mark" aria-hidden="true">
-          <svg class="ic" width="18" height="18"><use href="#ico-bolt"/></svg>
+          <svg class="ic" width="16" height="16"><use href="#ico-bolt"/></svg>
         </div>
         <div class="brand-text">
-          <div class="brand-title">HELIOS <span class="brand-edition">SCADA</span></div>
-          <div class="brand-sub">POW-HVM6.2M-48V-N</div>
+          <div class="brand-title">HELIOS <span class="brand-ver">V3</span></div>
+          <div class="brand-sub">PLANT #5471981</div>
         </div>
       </div>
 
       <nav class="nav-menu">
-        <div class="nav-section">MONITORING</div>
+        <div class="nav-section">01 // COMMAND</div>
         <button class="nav-item active" data-view="overview">
           <svg class="ic"><use href="#ico-bolt"/></svg>
-          <span>Energy Topology</span>
+          <span>Microgrid Cockpit</span>
         </button>
         <button class="nav-item" data-view="analytics">
           <svg class="ic"><use href="#ico-activity"/></svg>
-          <span>Analytics &amp; Charts</span>
+          <span>Telemetry Analytics</span>
         </button>
         <button class="nav-item" data-view="controls">
           <svg class="ic"><use href="#ico-sliders"/></svg>
-          <span>Automation &amp; Control</span>
+          <span>Dispatch &amp; Schedule</span>
         </button>
 
-        <div class="nav-section">DIAGNOSTICS</div>
+        <div class="nav-section">02 // ENGINEERING</div>
         <button class="nav-item" data-view="hardware">
           <svg class="ic"><use href="#ico-cpu"/></svg>
           <span>Hardware &amp; Modbus</span>
         </button>
         <button class="nav-item" data-view="logs">
           <svg class="ic"><use href="#ico-file"/></svg>
-          <span>Audit &amp; Event Logs</span>
+          <span>Audit Ledger</span>
         </button>
         <button class="nav-item" data-view="health">
           <svg class="ic"><use href="#ico-shield"/></svg>
-          <span>Platform, DB &amp; Alerts</span>
+          <span>Platform &amp; Care</span>
           <span id="navConcernDot" class="nav-dot hidden" title="Active thermal or system advisory"></span>
         </button>
       </nav>
 
       <div class="sidebar-footer">
-        <div class="sf-row">
-          <span class="sf-k">Database</span>
-          <span id="sideDbEngine" class="sf-v">SQLite</span>
-        </div>
-        <div class="sf-row">
-          <span class="sf-k">Alerts</span>
-          <span id="sideNotifyCh" class="sf-v">LINE</span>
-        </div>
-        <div class="sf-row">
-          <span class="sf-k">Uptime</span>
-          <span id="sideUptime" class="sf-v">--</span>
-        </div>
-        <div class="sf-row">
-          <span class="sf-k">Infrastructure</span>
-          <span class="chip chip-emerald">FREE $0/MO</span>
-        </div>
+        <div class="sf-row"><span class="sf-k">STORAGE</span><span id="sideDbEngine" class="sf-v">SUPABASE PG</span></div>
+        <div class="sf-row"><span class="sf-k">ALERTS</span><span id="sideNotifyCh" class="sf-v">TELEGRAM</span></div>
+        <div class="sf-row"><span class="sf-k">UPTIME</span><span id="sideUptime" class="sf-v">--</span></div>
+        <div class="sf-row"><span class="sf-k">BANK</span><span class="sf-v">4×12V 200Ah GEL</span></div>
       </div>
     </aside>
 
@@ -195,34 +167,31 @@
          MAIN WORKSPACE
     ========================================================================== -->
     <div class="main-wrap">
-      <!-- Top Instrument Bar -->
+      <!-- Precision Instrument Top Bar -->
       <header class="topbar">
         <div class="topbar-left">
           <button id="menuToggle" class="icon-btn mobile-only" aria-label="Toggle Menu">
             <svg class="ic"><use href="#ico-menu"/></svg>
           </button>
           <div class="title-stack">
-            <h1 id="pageTitle" class="page-title">Energy Topology &amp; Telemetry</h1>
-            <div class="page-meta">
-              <span id="liveClock" class="mono-xs">--</span>
-              <span class="meta-sep">/</span>
-              <span id="deviceSnPill" class="mono-xs">SN --</span>
-            </div>
+            <div class="sys-kicker">SYS // POW-HVM6.2M-48V-N <span class="sep-bar">|</span> <span id="deviceSnPill">SN --</span></div>
+            <h1 id="pageTitle" class="page-title">Microgrid Cockpit</h1>
           </div>
         </div>
 
         <div class="topbar-right">
-          <!-- Executive / Engineer Mode Segmented Toggle -->
-          <div class="seg-control hidden-sm" role="group" aria-label="View Density">
+          <span id="liveClock" class="clock-readout hidden-md">--</span>
+
+          <div class="seg-control hidden-sm" role="group" aria-label="View Mode">
             <button class="seg-btn active" data-density="executive">Executive</button>
             <button class="seg-btn" data-density="engineer">Engineer</button>
           </div>
 
           <span id="badgeLive" class="status-tag tag-ok">
             <span class="live-led"></span>
-            <span id="badgeLiveText">ONLINE</span>
+            <span id="badgeLiveText">24/7 LIVE</span>
           </span>
-          <span id="badgeModeTop" class="status-tag tag-mode hidden-md">MODE --</span>
+          <span id="badgeModeTop" class="status-tag tag-mode hidden-md">--</span>
 
           {% if api_key_required %}
           <button id="btnApiKey" class="icon-btn" title="Configure API Key">
@@ -232,10 +201,10 @@
 
           <button id="btnRefreshAll" class="btn btn-primary btn-sm" title="Poll fresh live telemetry">
             <svg id="refreshSpinner" class="ic ic-sm"><use href="#ico-refresh"/></svg>
-            <span class="hidden-sm">Sync Live</span>
+            <span class="hidden-sm">SYNC</span>
           </button>
 
-          <button id="btnTheme" class="icon-btn" title="Toggle Obsidian / Daylight Theme" aria-label="Toggle Theme">
+          <button id="btnTheme" class="icon-btn" title="Toggle Obsidian / Gallery Light" aria-label="Toggle Theme">
             <svg id="themeIconSvg" class="ic"><use href="#ico-sun"/></svg>
           </button>
         </div>
@@ -248,328 +217,404 @@
       ========================================================================== -->
       <main class="content">
         <!-- =======================================================
-             VIEW 1: OVERVIEW — STUDIO HARDWARE TOPOLOGY & GAUGES
+             VIEW 1: ASYMMETRIC 70/30 INDUSTRIAL MICROGRID COCKPIT
         ======================================================== -->
         <section id="view-overview" class="view active">
           <!-- Dynamic Thermal Advisory Strip -->
           <div id="thermalBanner" class="alert-strip hidden">
-            <div class="alert-strip-ico">
-              <svg class="ic"><use href="#ico-alert"/></svg>
-            </div>
+            <div class="alert-strip-ico"><svg class="ic"><use href="#ico-alert"/></svg></div>
             <div class="alert-strip-body">
-              <div id="thermalBannerTitle" class="alert-strip-title">Elevated Inverter Temperature</div>
-              <div id="thermalBannerDesc" class="alert-strip-desc">Check cooling fans and airflow clearance.</div>
+              <div id="thermalBannerTitle" class="alert-strip-title">Thermal Advisory</div>
+              <div id="thermalBannerDesc" class="alert-strip-desc">Inspect airflow and grid-tie derating.</div>
             </div>
-            <button class="btn btn-ghost btn-sm" data-goto="health">Cooling Action Plan</button>
+            <button class="btn btn-ghost btn-sm" data-goto="health">THERMAL PLAN</button>
           </div>
 
-          <!-- HERO STUDIO HARDWARE POWER TOPOLOGY STAGE -->
-          <div class="panel topology-panel">
-            <div class="panel-head">
+          <!-- ASYMMETRIC ARCHITECTURAL MONOLITH: 68% HARDWARE STAGE + 32% SWISS INSTRUMENT COLUMN -->
+          <div class="monolith-hero">
+            <!-- LEFT 68%: SEAMLESS STUDIO HARDWARE SINGLE-LINE DIAGRAM + PROPORTIONAL SANKEY BAR -->
+            <div class="hero-stage-pane">
+              <div class="pane-header">
+                <div>
+                  <div class="micro-code">SCADA-01 // REAL-TIME MICROGRID TOPOLOGY</div>
+                  <h2 class="pane-title">Photovoltaic, 48V GEL Storage &amp; Grid-Tie Architecture</h2>
+                </div>
+                <div class="stage-legend">
+                  <span class="leg"><i class="l-sq c-bg-pv"></i>PV / EXPORT</span>
+                  <span class="leg"><i class="l-sq c-bg-batt"></i>48V GEL</span>
+                  <span class="leg"><i class="l-sq c-bg-load"></i>AC LOAD</span>
+                  <span class="leg"><i class="l-sq c-bg-grid"></i>UTILITY</span>
+                </div>
+              </div>
+
+              <!-- CAD Blueprint Canvas with Seamless Floating Studio Hardware Plates -->
+              <div class="cad-canvas">
+                <!-- Precision Orthogonal 45° CAD PCB/Busbar SVG Layer -->
+                <svg id="topoBusSvg" class="cad-svg" viewBox="0 0 1000 440" preserveAspectRatio="xMidYMid meet" aria-hidden="true">
+                  <!-- Subtle Schematic Bus Tracks -->
+                  <path d="M 248 112 L 330 112 L 378 188 L 418 188" class="cad-track" />
+                  <path d="M 248 328 L 330 328 L 378 252 L 418 252" class="cad-track" />
+                  <path d="M 582 188 L 622 188 L 670 112 L 752 112" class="cad-track" />
+                  <path d="M 582 252 L 622 252 L 670 328 L 752 328" class="cad-track" />
+
+                  <!-- Active Illuminated Optical Flow Conduits -->
+                  <path id="pathPvToInv"   d="M 248 112 L 330 112 L 378 188 L 418 188" class="cad-flow flow-pv idle" />
+                  <path id="pathGridToInv" d="M 248 328 L 330 328 L 378 252 L 418 252" class="cad-flow flow-grid idle" />
+                  <path id="pathInvToLoad" d="M 582 188 L 622 188 L 670 112 L 752 112" class="cad-flow flow-load idle" />
+                  <path id="pathInvToBatt" d="M 582 252 L 622 252 L 670 328 L 752 328" class="cad-flow flow-batt idle" />
+
+                  <!-- Bus Terminal Junction Dots -->
+                  <circle cx="248" cy="112" r="3.5" class="cad-joint j-pv"/>
+                  <circle cx="248" cy="328" r="3.5" class="cad-joint j-grid"/>
+                  <circle cx="752" cy="112" r="3.5" class="cad-joint j-load"/>
+                  <circle cx="752" cy="328" r="3.5" class="cad-joint j-batt"/>
+
+                  <!-- Inline Bus Telemetry Readout Plates -->
+                  <g transform="translate(320, 112)">
+                    <rect x="-38" y="-11" width="76" height="22" class="bus-plate"/>
+                    <text id="lblFlowPv" x="0" y="3.5" text-anchor="middle" class="bus-plate-txt">0 W</text>
+                  </g>
+                  <g transform="translate(320, 328)">
+                    <rect x="-42" y="-11" width="84" height="22" class="bus-plate"/>
+                    <text id="lblFlowGrid" x="0" y="3.5" text-anchor="middle" class="bus-plate-txt">-- V</text>
+                  </g>
+                  <g transform="translate(680, 112)">
+                    <rect x="-38" y="-11" width="76" height="22" class="bus-plate"/>
+                    <text id="lblFlowLoad" x="0" y="3.5" text-anchor="middle" class="bus-plate-txt">0 W</text>
+                  </g>
+                  <g transform="translate(680, 328)">
+                    <rect x="-42" y="-11" width="84" height="22" class="bus-plate"/>
+                    <text id="lblFlowBatt" x="0" y="3.5" text-anchor="middle" class="bus-plate-txt">IDLE</text>
+                  </g>
+                </svg>
+
+                <!-- Floating Seamless Hardware Stations (Click to Inspect) -->
+                <div class="cad-grid">
+                  <!-- LEFT: SOLAR ARRAY + UTILITY GRID -->
+                  <div class="cad-col">
+                    <button class="hw-station" data-inspect="solar" type="button">
+                      <div class="hw-plate">
+                        <img src="{{ url_for('static', filename='img/hw-solar.webp') }}" alt="Solar PV Array" width="104" height="104" />
+                      </div>
+                      <div class="hw-readout">
+                        <div class="st-code">01 // PV ARRAY</div>
+                        <div id="nodePvWatts" class="st-val c-pv">-- W</div>
+                        <div id="nodePvSub" class="st-sub">-- V • -- A</div>
+                        <div id="nodePvToday" class="st-meta">YIELD -- kWh</div>
+                      </div>
+                    </button>
+
+                    <button class="hw-station" data-inspect="grid" type="button">
+                      <div class="hw-plate">
+                        <img src="{{ url_for('static', filename='img/hw-grid.webp') }}" alt="Utility Grid" width="104" height="104" />
+                      </div>
+                      <div class="hw-readout">
+                        <div class="st-code">02 // UTILITY GRID</div>
+                        <div id="nodeGridStatus" class="st-val c-grid">--</div>
+                        <div id="nodeGridSub" class="st-sub">-- V • -- Hz</div>
+                        <div id="nodeGridWarn" class="st-meta">TIE MODE HYd</div>
+                      </div>
+                    </button>
+                  </div>
+
+                  <!-- CENTER: COMMANDING POWMR 6.2kW HYBRID CORE + CALIBRATED RGB TELEMETRY RING -->
+                  <div class="cad-center">
+                    <button id="hubInverterBtn" class="hw-core rgb-standby" data-inspect="inverter" type="button">
+                      <div class="core-ring-outer">
+                        <div class="core-ring-inner">
+                          <img src="{{ url_for('static', filename='img/hw-inverter.webp') }}" alt="PowMr POW-HVM6.2M-48V-N" width="154" height="154" />
+                        </div>
+                      </div>
+                      <div class="core-telemetry">
+                        <div class="st-code">CORE // POW-HVM6.2M</div>
+                        <div class="core-mode-line">
+                          <span id="hubModeVal" class="core-mode">--</span>
+                          <span id="hubRgbPill" class="core-rgb-tag">STANDBY</span>
+                        </div>
+                        <div id="hubWorkState" class="core-state">Synchronizing...</div>
+                        <div class="core-pills">
+                          <span id="hubTempChip" class="core-chip">
+                            <svg class="ic ic-xs"><use href="#ico-thermometer"/></svg>
+                            <span id="hubTempVal">--°C</span>
+                          </span>
+                          <span class="core-chip">
+                            <span>BUS</span>
+                            <span id="hubBusVal">--V</span>
+                          </span>
+                        </div>
+                      </div>
+                    </button>
+                  </div>
+
+                  <!-- RIGHT: SMART RESIDENCE LOAD + 4x12V 200Ah GEL BANK -->
+                  <div class="cad-col">
+                    <button class="hw-station" data-inspect="load" type="button">
+                      <div class="hw-plate">
+                        <img src="{{ url_for('static', filename='img/hw-home.webp') }}" alt="Residence AC Load" width="104" height="104" />
+                      </div>
+                      <div class="hw-readout">
+                        <div class="st-code">03 // AC LOAD</div>
+                        <div id="nodeLoadWatts" class="st-val c-load">-- W</div>
+                        <div id="nodeLoadSub" class="st-sub">-- VA • --%</div>
+                        <div id="nodeOutVolt" class="st-meta">PF -- • -- A</div>
+                      </div>
+                    </button>
+
+                    <button class="hw-station" data-inspect="battery" type="button">
+                      <div class="hw-plate">
+                        <img src="{{ url_for('static', filename='img/hw-battery.webp') }}" alt="48V 200Ah GEL Bank" width="104" height="104" />
+                      </div>
+                      <div class="hw-readout">
+                        <div class="st-code">04 // 48V 200Ah GEL</div>
+                        <div id="nodeBattSoc" class="st-val c-batt">--%</div>
+                        <div id="nodeBattSub" class="st-sub">-- V • -- V/batt</div>
+                        <div class="mini-soc-bar"><div id="nodeBattBar" class="mini-soc-fill" style="width:0%"></div></div>
+                      </div>
+                    </button>
+                  </div>
+                </div>
+              </div>
+
+              <!-- LIVE PROPORTIONAL ENERGY BALANCE BAR (SANKEY STRIP) -->
+              <div class="balance-strip">
+                <div class="balance-head">
+                  <span class="micro-code">LIVE POWER ALLOCATION</span>
+                  <span id="balanceSummaryTxt" class="mono-xs">Load: -- W • Batt: 0 W • Grid Export: 0 W</span>
+                </div>
+                <div class="balance-bar" role="img" aria-label="Live Power Allocation Bar">
+                  <div id="balSegLoad" class="bal-seg seg-c-load" style="width:100%"></div>
+                  <div id="balSegBatt" class="bal-seg seg-c-batt" style="width:0%"></div>
+                  <div id="balSegExport" class="bal-seg seg-c-pv" style="width:0%"></div>
+                </div>
+              </div>
+            </div>
+
+            <!-- RIGHT 32%: SWISS TELEMETRY INSTRUMENT COLUMN (HARD HAIRLINE DIVIDERS) -->
+            <div class="instrument-col">
+              <!-- CH-01: SOLAR YIELD, SPECIFIC YIELD (PSH) & FINANCIAL LEDGER -->
+              <div class="inst-cell">
+                <div class="inst-top">
+                  <span class="micro-code">CH-01 // YIELD &amp; ECONOMICS</span>
+                  <span id="instSpecYield" class="tag-mono">-- kWh/kWp</span>
+                </div>
+                <div class="inst-hero-row">
+                  <span id="impSolarKwh" class="inst-big c-pv">-- kWh</span>
+                  <span id="impSavingsThb" class="inst-big-sub">฿--</span>
+                </div>
+                <div class="inst-kv-row">
+                  <span>PROJ MONTHLY</span><strong id="instProjMonth">~฿-- / mo</strong>
+                </div>
+                <div class="inst-kv-row">
+                  <span>PROJ ANNUAL / CO2</span><strong id="instProjAnnual">~฿-- • -- kg</strong>
+                </div>
+              </div>
+
+              <!-- CH-02: THERMAL CORE (REG 4557) + HEADROOM TO ERR 02 + 30-DAY DUST FILTER TIMER -->
+              <div class="inst-cell">
+                <div class="inst-top">
+                  <span class="micro-code">CH-02 // THERMAL &amp; ANTI-DUST</span>
+                  <span id="gTempTag" class="tag-mono">--</span>
+                </div>
+                <div class="inst-hero-row">
+                  <span id="gTempNum" class="inst-big">--°C</span>
+                  <span id="instHeadroom" class="inst-big-sub">+--°C to ERR02</span>
+                </div>
+                <!-- Calibrated Vernier Linear Thermal Scale (20..100°C) -->
+                <div class="vernier-wrap">
+                  <div class="vernier-track">
+                    <div class="v-zone vz-ok" style="width:68.75%"></div>
+                    <div class="v-zone vz-warn" style="width:12.5%"></div>
+                    <div class="v-zone vz-crit" style="width:18.75%"></div>
+                    <div id="vernierNeedle" class="vernier-needle" style="left:12%"></div>
+                  </div>
+                  <div class="vernier-ticks">
+                    <span>20°</span><span>50°</span><span>75°</span><span>85°</span><span class="c-danger">95°</span>
+                  </div>
+                </div>
+                <div class="inst-kv-row">
+                  <span>TODAY RANGE (REG 4557)</span><strong id="gTempMinMax">-- – --°C</strong>
+                </div>
+                <div class="inst-kv-row">
+                  <span>ANTI-DUST FOAM CARE</span><strong id="instFilterCare">--d left</strong>
+                </div>
+              </div>
+
+              <!-- CH-03: AC POWER QUALITY (PF, REACTIVE VAR, OUTPUT A, GRID DEVIATION) -->
+              <div class="inst-cell">
+                <div class="inst-top">
+                  <span class="micro-code">CH-03 // AC POWER QUALITY</span>
+                  <span id="instPfTag" class="tag-mono">PF --</span>
+                </div>
+                <div class="pq-grid">
+                  <div><span class="pq-k">ACTIVE</span><strong id="pqActiveW">-- W</strong></div>
+                  <div><span class="pq-k">APPARENT</span><strong id="pqApparentVa">-- VA</strong></div>
+                  <div><span class="pq-k">REACTIVE</span><strong id="pqReactiveVar">-- VAR</strong></div>
+                  <div><span class="pq-k">AC OUT</span><strong id="pqOutAmp">-- A</strong></div>
+                </div>
+                <div class="inst-kv-row" style="margin-top:8px">
+                  <span>MAINS DEVIATION (VS 230V)</span><strong id="pqGridDev">-- V • -- Hz</strong>
+                </div>
+              </div>
+
+              <!-- CH-04: AUTONOMOUS SCHEDULE & NEXT DISPATCH -->
+              <div class="inst-cell">
+                <div class="inst-top">
+                  <span class="micro-code">CH-04 // NEXT DISPATCH</span>
+                  <span id="instBillingTag" class="tag-mono">NORMAL</span>
+                </div>
+                <div class="inst-kv-row">
+                  <span>SOLAR FIRST (VAL=1)</span><strong id="instNextSolar">--</strong>
+                </div>
+                <div class="inst-kv-row">
+                  <span>SBU EVENING (VAL=2)</span><strong id="instNextSbu">--</strong>
+                </div>
+                <div class="inst-kv-row">
+                  <span>EST. BATTERY AUTONOMY</span><strong id="impAutonomy">-- hrs</strong>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <!-- BESPOKE REALISTIC INFOGRAPHIC: 4×12V 200Ah VRLA GEL SERIES BANK DIAGNOSTIC -->
+          <div class="monolith-panel">
+            <div class="pane-header">
               <div>
-                <h2 class="panel-title">Live Microgrid Power Topology</h2>
-                <p class="panel-sub">Click any hardware unit to inspect subsystem telemetry — real-time PowMr RGB ring &amp; busbar flow</p>
+                <div class="micro-code">BESS-04 // 4×12V 200Ah VRLA GEL SERIES BANK (9.60 kWh NOMINAL)</div>
+                <h3 class="pane-title">Battery Architecture, Equivalent Per-Block Voltage &amp; Operating Envelope</h3>
               </div>
-              <div class="topo-legend">
-                <span class="leg-item"><i class="leg-dot d-pv"></i>Solar PV</span>
-                <span class="leg-item"><i class="leg-dot d-batt"></i>48V Storage</span>
-                <span class="leg-item"><i class="leg-dot d-load"></i>AC Load</span>
-                <span class="leg-item"><i class="leg-dot d-grid"></i>Utility Grid</span>
+              <div class="tb-group">
+                <span id="gelHealthBadge" class="tag-mono">--</span>
+                <span id="gelCrateBadge" class="tag-mono">0.000C</span>
               </div>
             </div>
 
-            <div class="topo-stage">
-              <!-- Animated Precision SVG Busbars Layer -->
-              <svg id="topoBusSvg" class="topo-svg" viewBox="0 0 1000 420" preserveAspectRatio="xMidYMid meet" aria-hidden="true">
-                <!-- Background CAD Hairline Tracks -->
-                <path id="trackPv"   d="M 248 110 C 345 110, 355 188, 422 188" class="bus-track" />
-                <path id="trackGrid" d="M 248 310 C 345 310, 355 232, 422 232" class="bus-track" />
-                <path id="trackLoad" d="M 578 188 C 645 188, 655 110, 752 110" class="bus-track" />
-                <path id="trackBatt" d="M 578 232 C 645 232, 655 310, 752 310" class="bus-track" />
-
-                <!-- Active Illuminated Energy Conduits -->
-                <path id="pathPvToInv"   d="M 248 110 C 345 110, 355 188, 422 188" class="bus-flow flow-pv idle" />
-                <path id="pathGridToInv" d="M 248 310 C 345 310, 355 232, 422 232" class="bus-flow flow-grid idle" />
-                <path id="pathInvToLoad" d="M 578 188 C 645 188, 655 110, 752 110" class="bus-flow flow-load idle" />
-                <path id="pathInvToBatt" d="M 578 232 C 645 232, 655 310, 752 310" class="bus-flow flow-batt idle" />
-
-                <!-- Busbar Flow Readout Tags -->
-                <g transform="translate(328, 128)">
-                  <rect x="-36" y="-12" width="72" height="24" rx="12" class="bus-tag-bg"/>
-                  <text id="lblFlowPv" x="0" y="4" text-anchor="middle" class="bus-tag-txt">0 W</text>
-                </g>
-                <g transform="translate(328, 292)">
-                  <rect x="-38" y="-12" width="76" height="24" rx="12" class="bus-tag-bg"/>
-                  <text id="lblFlowGrid" x="0" y="4" text-anchor="middle" class="bus-tag-txt">-- V</text>
-                </g>
-                <g transform="translate(672, 128)">
-                  <rect x="-36" y="-12" width="72" height="24" rx="12" class="bus-tag-bg"/>
-                  <text id="lblFlowLoad" x="0" y="4" text-anchor="middle" class="bus-tag-txt">0 W</text>
-                </g>
-                <g transform="translate(672, 292)">
-                  <rect x="-42" y="-12" width="84" height="24" rx="12" class="bus-tag-bg"/>
-                  <text id="lblFlowBatt" x="0" y="4" text-anchor="middle" class="bus-tag-txt">Standby</text>
-                </g>
-              </svg>
-
-              <!-- Interactive Studio Hardware Stations -->
-              <div class="topo-grid">
-                <!-- LEFT COLUMN: SOLAR + GRID -->
-                <div class="topo-col">
-                  <button class="hw-node node-pv" data-inspect="solar" type="button">
-                    <div class="hw-media">
-                      <img src="{{ url_for('static', filename='img/hw-solar.webp') }}" alt="Solar PV Array" width="92" height="92" loading="eager" />
-                    </div>
-                    <div class="hw-info">
-                      <div class="hw-kicker">SOLAR PV ARRAY</div>
-                      <div id="nodePvWatts" class="hw-metric c-pv">-- W</div>
-                      <div id="nodePvSub" class="hw-sub">-- V DC</div>
-                      <div id="nodePvToday" class="hw-tag">Today: -- kWh</div>
-                    </div>
-                  </button>
-
-                  <button class="hw-node node-grid" data-inspect="grid" type="button">
-                    <div class="hw-media">
-                      <img src="{{ url_for('static', filename='img/hw-grid.webp') }}" alt="Utility Power Grid" width="92" height="92" loading="eager" />
-                    </div>
-                    <div class="hw-info">
-                      <div class="hw-kicker">UTILITY GRID</div>
-                      <div id="nodeGridStatus" class="hw-metric c-grid">--</div>
-                      <div id="nodeGridSub" class="hw-sub">-- V / -- Hz</div>
-                      <div id="nodeGridWarn" class="hw-tag">0 Active Faults</div>
-                    </div>
-                  </button>
-                </div>
-
-                <!-- CENTER HUB: ACTUAL POWMR 6.2kW INVERTER WITH LIVE RGB RING -->
-                <div class="topo-center">
-                  <button id="hubInverterBtn" class="hw-hub rgb-standby" data-inspect="inverter" type="button">
-                    <div class="hub-ring">
-                      <div class="hub-img-frame">
-                        <img src="{{ url_for('static', filename='img/hw-inverter.webp') }}" alt="PowMr POW-HVM6.2M-48V-N Hybrid Inverter" width="132" height="132" loading="eager" />
+            <div class="gel-grid">
+              <!-- Visual 4-Block Series Battery Schematic -->
+              <div class="gel-blocks-wrap">
+                <div class="gel-series-bus">
+                  <span class="bus-pole">48V (+)</span>
+                  <div class="gel-blocks">
+                    <div class="gel-unit">
+                      <div class="gel-cap"></div>
+                      <div class="gel-body">
+                        <div class="gel-fill" id="gelFill1" style="height:50%"></div>
+                        <div class="gel-txt">
+                          <span class="gel-id">BLK 01</span>
+                          <strong class="gel-v" data-gel-block>-- V</strong>
+                          <span class="gel-cell" data-gel-cell>-- V/cell</span>
+                        </div>
                       </div>
                     </div>
-                    <div class="hub-meta">
-                      <div class="hub-kicker">POW-HVM6.2M-48V-N</div>
-                      <div class="hub-mode-row">
-                        <span id="hubModeVal" class="hub-mode">--</span>
-                        <span id="hubRgbPill" class="rgb-pill">STANDBY</span>
-                      </div>
-                      <div id="hubWorkState" class="hub-state">Synchronizing...</div>
-                      <div class="hub-sensors">
-                        <span id="hubTempChip" class="sensor-chip">
-                          <svg class="ic ic-xs"><use href="#ico-thermometer"/></svg>
-                          <span id="hubTempVal">--°C</span>
-                        </span>
-                        <span class="sensor-chip eng-only">
-                          <span>BUS</span>
-                          <span id="hubBusVal">--V</span>
-                        </span>
+                    <div class="gel-link"></div>
+                    <div class="gel-unit">
+                      <div class="gel-cap"></div>
+                      <div class="gel-body">
+                        <div class="gel-fill" id="gelFill2" style="height:50%"></div>
+                        <div class="gel-txt">
+                          <span class="gel-id">BLK 02</span>
+                          <strong class="gel-v" data-gel-block>-- V</strong>
+                          <span class="gel-cell" data-gel-cell>-- V/cell</span>
+                        </div>
                       </div>
                     </div>
-                  </button>
+                    <div class="gel-link"></div>
+                    <div class="gel-unit">
+                      <div class="gel-cap"></div>
+                      <div class="gel-body">
+                        <div class="gel-fill" id="gelFill3" style="height:50%"></div>
+                        <div class="gel-txt">
+                          <span class="gel-id">BLK 03</span>
+                          <strong class="gel-v" data-gel-block>-- V</strong>
+                          <span class="gel-cell" data-gel-cell>-- V/cell</span>
+                        </div>
+                      </div>
+                    </div>
+                    <div class="gel-link"></div>
+                    <div class="gel-unit">
+                      <div class="gel-cap"></div>
+                      <div class="gel-body">
+                        <div class="gel-fill" id="gelFill4" style="height:50%"></div>
+                        <div class="gel-txt">
+                          <span class="gel-id">BLK 04</span>
+                          <strong class="gel-v" data-gel-block>-- V</strong>
+                          <span class="gel-cell" data-gel-cell>-- V/cell</span>
+                        </div>
+                      </div>
+                    </div>
+                  </div>
+                  <span class="bus-pole">GND (−)</span>
                 </div>
 
-                <!-- RIGHT COLUMN: SMART HOME LOAD + 48V BATTERY BANK -->
-                <div class="topo-col">
-                  <button class="hw-node node-load" data-inspect="load" type="button">
-                    <div class="hw-media">
-                      <img src="{{ url_for('static', filename='img/hw-home.webp') }}" alt="Smart Residence AC Load" width="92" height="92" loading="eager" />
-                    </div>
-                    <div class="hw-info">
-                      <div class="hw-kicker">RESIDENCE AC LOAD</div>
-                      <div id="nodeLoadWatts" class="hw-metric c-load">-- W</div>
-                      <div id="nodeLoadSub" class="hw-sub">-- VA / --% Cap</div>
-                      <div id="nodeOutVolt" class="hw-tag">Out: -- V / -- Hz</div>
-                    </div>
-                  </button>
-
-                  <button class="hw-node node-batt" data-inspect="battery" type="button">
-                    <div class="hw-media">
-                      <img src="{{ url_for('static', filename='img/hw-battery.webp') }}" alt="48V 200Ah GEL Battery Bank" width="92" height="92" loading="eager" />
-                    </div>
-                    <div class="hw-info">
-                      <div class="hw-kicker">48V 200Ah GEL BANK</div>
-                      <div id="nodeBattSoc" class="hw-metric c-batt">--%</div>
-                      <div id="nodeBattSub" class="hw-sub">-- V / +0A -0A</div>
-                      <div class="mini-soc-bar"><div id="nodeBattBar" class="mini-soc-fill" style="width:0%"></div></div>
-                    </div>
-                  </button>
+                <!-- Calibrated 48V Operating Envelope Ruler (40V .. 58V) -->
+                <div class="volt-ruler-wrap">
+                  <div class="volt-ruler-head">
+                    <span class="micro-code">48V OPERATING VOLTAGE ENVELOPE (40.0V – 58.0V)</span>
+                    <span id="gelNowSummary" class="mono-xs">Bank: -- V • DoD: --% • Reserve: -- kWh</span>
+                  </div>
+                  <div class="volt-ruler">
+                    <div class="vr-band vr-danger" style="left:0%;width:16.7%" title="40–43V Cutoff/Comeback"></div>
+                    <div class="vr-band vr-warn" style="left:16.7%;width:16.7%" title="43–46V Deep Discharge"></div>
+                    <div class="vr-band vr-ok" style="left:33.4%;width:44.4%" title="46–54V Healthy Reserve & Optimal Float"></div>
+                    <div class="vr-band vr-charge" style="left:77.8%;width:22.2%" title="54–58V Bulk / Absorption"></div>
+                    <div id="vrMarker" class="vr-marker" style="left:38%"></div>
+                  </div>
+                  <div class="vr-labels">
+                    <span>40V CUT</span><span>43V SBU</span><span>44V GUARD</span><span>48V NOM</span><span>54V FLOAT</span><span>57.2V BULK</span>
+                  </div>
                 </div>
+              </div>
+
+              <!-- Key Battery Telemetry Readouts -->
+              <div class="gel-stats">
+                <div class="kv-flat"><span>TERMINAL VOLTAGE</span><strong id="gelTermV">-- V DC</strong></div>
+                <div class="kv-flat"><span>PER 12V BLOCK (EQ)</span><strong id="gelBlockV">-- V</strong></div>
+                <div class="kv-flat"><span>PER 2V CELL (24S EQ)</span><strong id="gelCellV">-- V</strong></div>
+                <div class="kv-flat"><span>DEPTH OF DISCHARGE</span><strong id="gelDod">--% DoD</strong></div>
+                <div class="kv-flat"><span>USABLE TO GUARD</span><strong id="gelUsable">-- kWh</strong></div>
+                <div class="kv-flat"><span>CHARGE / DISCHARGE</span><strong id="gelFlowW">-- W</strong></div>
               </div>
             </div>
           </div>
 
-          <!-- EXECUTIVE FINANCIAL & IMPACT RIBBON -->
-          <div class="impact-strip">
-            <div class="impact-card">
-              <div class="impact-ico c-pv"><svg class="ic"><use href="#ico-sun"/></svg></div>
-              <div class="impact-body">
-                <div class="impact-k">TODAY SOLAR YIELD</div>
-                <div id="impSolarKwh" class="impact-v">-- kWh</div>
-                <div id="impSolarPeak" class="impact-sub">Peak PV: -- W</div>
-              </div>
-            </div>
-            <div class="impact-card">
-              <div class="impact-ico c-batt"><svg class="ic"><use href="#ico-bolt"/></svg></div>
-              <div class="impact-body">
-                <div class="impact-k">EST. SAVINGS TODAY</div>
-                <div id="impSavingsThb" class="impact-v">฿--</div>
-                <div id="impRateSub" class="impact-sub">At ฿4.20 / kWh</div>
-              </div>
-            </div>
-            <div class="impact-card">
-              <div class="impact-ico c-batt"><svg class="ic"><use href="#ico-leaf"/></svg></div>
-              <div class="impact-body">
-                <div class="impact-k">CARBON AVOIDED</div>
-                <div id="impCo2Kg" class="impact-v">-- kg CO2</div>
-                <div class="impact-sub">Thailand Grid Factor 0.50</div>
-              </div>
-            </div>
-            <div class="impact-card">
-              <div class="impact-ico c-load"><svg class="ic"><use href="#ico-clock"/></svg></div>
-              <div class="impact-body">
-                <div class="impact-k">EST. BATTERY AUTONOMY</div>
-                <div id="impAutonomy" class="impact-v">-- hrs</div>
-                <div id="impNextSwitch" class="impact-sub">Next Switch: --</div>
-              </div>
-            </div>
-          </div>
-
-          <!-- 4 CALIBRATED PRECISION INSTRUMENT ARC GAUGES -->
-          <div class="gauge-grid">
-            <!-- Gauge 1: Solar PV -->
-            <div class="panel gauge-card">
-              <div class="gauge-head">
-                <span class="gauge-label">Solar PV Power</span>
-                <span id="gPvTag" class="chip chip-amber">MPPT</span>
-              </div>
-              <div class="arc-wrap">
-                <svg class="arc-svg" viewBox="0 0 220 132">
-                  <path d="M 24 114 A 86 86 0 1 1 196 114" class="arc-bg" pathLength="100"/>
-                  <path id="arcPv" d="M 24 114 A 86 86 0 1 1 196 114" class="arc-val stroke-pv" pathLength="100" stroke-dasharray="100" stroke-dashoffset="100"/>
-                  <text id="gPvNum" x="110" y="88" text-anchor="middle" class="arc-num">--</text>
-                  <text x="110" y="108" text-anchor="middle" class="arc-unit">WATTS / 6.5kW MAX</text>
-                  <text x="20" y="128" class="arc-scale">0</text>
-                  <text x="200" y="128" text-anchor="end" class="arc-scale">6.5k</text>
-                </svg>
-              </div>
-              <div class="gauge-foot">
-                <span id="gPvVolt">PV String: -- V</span>
-                <span id="gPvKwh" class="mono-xs">-- kWh</span>
-              </div>
-            </div>
-
-            <!-- Gauge 2: Battery SOC -->
-            <div class="panel gauge-card">
-              <div class="gauge-head">
-                <span class="gauge-label">Battery State of Charge</span>
-                <span id="gBattTag" class="chip chip-emerald">48V</span>
-              </div>
-              <div class="arc-wrap">
-                <svg class="arc-svg" viewBox="0 0 220 132">
-                  <path d="M 24 114 A 86 86 0 1 1 196 114" class="arc-bg" pathLength="100"/>
-                  <path id="arcBatt" d="M 24 114 A 86 86 0 1 1 196 114" class="arc-val stroke-batt" pathLength="100" stroke-dasharray="100" stroke-dashoffset="100"/>
-                  <text id="gBattNum" x="110" y="88" text-anchor="middle" class="arc-num">--%</text>
-                  <text id="gBattVoltUnit" x="110" y="108" text-anchor="middle" class="arc-unit">-- V DC</text>
-                  <text x="20" y="128" class="arc-scale">0%</text>
-                  <text x="200" y="128" text-anchor="end" class="arc-scale">100%</text>
-                </svg>
-              </div>
-              <div class="gauge-foot">
-                <span id="gBattCur">Chg --A / Dis --A</span>
-                <span id="gBattGuard" class="mono-xs">Guard 44.0V</span>
-              </div>
-            </div>
-
-            <!-- Gauge 3: AC Output Load -->
-            <div class="panel gauge-card">
-              <div class="gauge-head">
-                <span class="gauge-label">AC Output Load</span>
-                <span id="gLoadTag" class="chip chip-sky">--%</span>
-              </div>
-              <div class="arc-wrap">
-                <svg class="arc-svg" viewBox="0 0 220 132">
-                  <path d="M 24 114 A 86 86 0 1 1 196 114" class="arc-bg" pathLength="100"/>
-                  <path id="arcLoad" d="M 24 114 A 86 86 0 1 1 196 114" class="arc-val stroke-load" pathLength="100" stroke-dasharray="100" stroke-dashoffset="100"/>
-                  <text id="gLoadNum" x="110" y="88" text-anchor="middle" class="arc-num">--</text>
-                  <text id="gLoadVaUnit" x="110" y="108" text-anchor="middle" class="arc-unit">WATTS / -- VA</text>
-                  <text x="20" y="128" class="arc-scale">0</text>
-                  <text x="200" y="128" text-anchor="end" class="arc-scale">6.2k</text>
-                </svg>
-              </div>
-              <div class="gauge-foot">
-                <span id="gOutSpec">AC Out: -- V / -- Hz</span>
-                <span class="mono-xs">Pure Sine</span>
-              </div>
-            </div>
-
-            <!-- Gauge 4: Thermal Redline (Reg 4557) -->
-            <div class="panel gauge-card" id="thermalGaugeCard">
-              <div class="gauge-head">
-                <span class="gauge-label">Thermal Core (Reg 4557)</span>
-                <span id="gTempTag" class="chip chip-neutral">--</span>
-              </div>
-              <div class="arc-wrap">
-                <svg class="arc-svg" viewBox="0 0 220 132">
-                  <!-- Calibrated background track + 85-100°C crimson redline zone -->
-                  <path d="M 24 114 A 86 86 0 1 1 196 114" class="arc-bg" pathLength="100"/>
-                  <path d="M 24 114 A 86 86 0 1 1 196 114" class="arc-redline" pathLength="100" stroke-dasharray="19 100" stroke-dashoffset="-81"/>
-                  <path id="arcTemp" d="M 24 114 A 86 86 0 1 1 196 114" class="arc-val stroke-temp" pathLength="100" stroke-dasharray="100" stroke-dashoffset="100"/>
-                  <text id="gTempNum" x="110" y="88" text-anchor="middle" class="arc-num">--°C</text>
-                  <text id="gTempBus" x="110" y="108" text-anchor="middle" class="arc-unit">DC BUS -- V</text>
-                  <text x="20" y="128" class="arc-scale">20°</text>
-                  <text x="200" y="128" text-anchor="end" class="arc-scale c-danger">100°</text>
-                </svg>
-              </div>
-              <div class="gauge-foot">
-                <span id="gTempMinMax">Today: -- – --°C</span>
-                <span id="gTempLimits" class="mono-xs">75° / 85°C</span>
-              </div>
-            </div>
-          </div>
-
-          <!-- ENGINEER MODE EXTRA PANEL: POWMR PHYSICAL LCD MIMIC + SCHEDULE SUMMARY -->
-          <div class="panel eng-only lcd-panel">
-            <div class="panel-head">
+          <!-- ENGINEER MODE EXTRA: POWMR PHYSICAL LCD MIMIC -->
+          <div class="monolith-panel eng-only">
+            <div class="pane-header">
               <div>
-                <h3 class="panel-title">PowMr Physical Front-Panel Telemetry Mimic</h3>
-                <p class="panel-sub">Real-time mirror of POW-HVM6.2M-48V-N chassis LCD, RGB status LED, and hidden Modbus registers</p>
+                <div class="micro-code">HMI-MIRROR // PHYSICAL FRONT-PANEL TELEMETRY</div>
+                <h3 class="pane-title">POW-HVM6.2M-48V-N Live LCD &amp; Hidden Modbus Registers</h3>
               </div>
-              <span id="lcdRgbTag" class="chip chip-neutral">RGB LED: --</span>
+              <span id="lcdRgbTag" class="tag-mono">RGB LED: --</span>
             </div>
             <div class="lcd-screen">
-              <div class="lcd-cell"><span class="lcd-k">INPUT AC</span><span id="lcdGrid" class="lcd-v">-- V / -- Hz</span></div>
-              <div class="lcd-cell"><span class="lcd-k">PV INPUT</span><span id="lcdPv" class="lcd-v">-- V / -- W</span></div>
-              <div class="lcd-cell"><span class="lcd-k">BATTERY</span><span id="lcdBatt" class="lcd-v">-- V / --%</span></div>
+              <div class="lcd-cell"><span class="lcd-k">AC INPUT</span><span id="lcdGrid" class="lcd-v">-- V / -- Hz</span></div>
+              <div class="lcd-cell"><span class="lcd-k">PV STRING</span><span id="lcdPv" class="lcd-v">-- V / -- W</span></div>
+              <div class="lcd-cell"><span class="lcd-k">48V GEL BANK</span><span id="lcdBatt" class="lcd-v">-- V / --%</span></div>
               <div class="lcd-cell"><span class="lcd-k">AC OUTPUT</span><span id="lcdOut" class="lcd-v">-- V / -- W</span></div>
-              <div class="lcd-cell"><span class="lcd-k">INTERNAL BUS (4517)</span><span id="lcdBus" class="lcd-v">-- V DC</span></div>
-              <div class="lcd-cell"><span class="lcd-k">CORE TEMP (4557)</span><span id="lcdTemp" class="lcd-v">-- °C</span></div>
+              <div class="lcd-cell"><span class="lcd-k">DC BUS (4517)</span><span id="lcdBus" class="lcd-v">-- V DC</span></div>
+              <div class="lcd-cell"><span class="lcd-k">CORE NTC (4557)</span><span id="lcdTemp" class="lcd-v">-- °C</span></div>
             </div>
           </div>
 
-          <!-- OVERVIEW LOWER SPLIT: 24H CURVE + AUDIT TRAIL -->
-          <div class="grid-2-1">
-            <div class="panel">
-              <div class="panel-head">
+          <!-- LOWER SPLIT: INTRADAY POWER CURVE + AUDIT FEED -->
+          <div class="split-2-1">
+            <div class="monolith-panel">
+              <div class="pane-header">
                 <div>
-                  <h3 class="panel-title">Intraday Power &amp; Storage Profile</h3>
-                  <p id="ovChartSub" class="panel-sub">5-minute synchronized telemetry series</p>
+                  <div class="micro-code">TREND-24H // INTRADAY GENERATION &amp; LOAD</div>
+                  <h3 id="ovChartSub" class="pane-title">Synchronized 5-Minute Power Profile</h3>
                 </div>
-                <button class="btn btn-ghost btn-sm" data-goto="analytics">Full Analytics</button>
+                <button class="btn btn-ghost btn-sm" data-goto="analytics">FULL ANALYTICS</button>
               </div>
-              <div class="chart-box chart-sm">
-                <canvas id="chartOverview"></canvas>
-              </div>
+              <div class="chart-box chart-sm"><canvas id="chartOverview"></canvas></div>
             </div>
 
-            <div class="panel">
-              <div class="panel-head">
+            <div class="monolith-panel">
+              <div class="pane-header">
                 <div>
-                  <h3 class="panel-title">Automation &amp; Guard Feed</h3>
-                  <p class="panel-sub">Recent state transitions &amp; alerts</p>
+                  <div class="micro-code">LEDGER // AUTOMATION FEED</div>
+                  <h3 class="pane-title">Recent System Transitions</h3>
                 </div>
-                <button class="btn btn-ghost btn-sm" data-goto="logs">All Logs</button>
+                <button class="btn btn-ghost btn-sm" data-goto="logs">ALL LOGS</button>
               </div>
               <div id="overviewEvents" class="event-list">
                 <div class="empty-state">Loading event history...</div>
@@ -582,22 +627,22 @@
              VIEW 2: ANALYTICS & HISTORICAL CHARTS
         ======================================================== -->
         <section id="view-analytics" class="view">
-          <div class="panel toolbar-bar">
+          <div class="monolith-panel toolbar-bar">
             <div class="tb-group">
               <button id="btnPrevDay" class="icon-btn" title="Previous Day"><svg class="ic ic-sm"><use href="#ico-chev-l"/></svg></button>
               <input id="historyDate" type="date" class="field-input" value="{{ today_date }}" />
               <button id="btnNextDay" class="icon-btn" title="Next Day"><svg class="ic ic-sm"><use href="#ico-chev-r"/></svg></button>
-              <button id="btnToday" class="btn btn-ghost btn-sm">Today</button>
+              <button id="btnToday" class="btn btn-ghost btn-sm">TODAY</button>
               <button id="btnSyncCloudDay" class="btn btn-primary btn-sm">
                 <svg class="ic ic-sm"><use href="#ico-cloud"/></svg>
-                <span>Sync Cloud Day</span>
+                <span>SYNC CLOUD DAY</span>
               </button>
             </div>
             <div class="tb-group">
-              <span id="historySourceTag" class="chip chip-neutral">0 samples</span>
+              <span id="historySourceTag" class="tag-mono">0 SAMPLES</span>
               <a id="btnExportTelemetry" href="/api/export/csv?type=telemetry&date={{ today_date }}" class="btn btn-ghost btn-sm">
                 <svg class="ic ic-sm"><use href="#ico-download"/></svg>
-                <span>Export CSV</span>
+                <span>EXPORT CSV</span>
               </a>
             </div>
           </div>
@@ -605,64 +650,41 @@
           <div class="stat-ribbon">
             <div class="ribbon-box"><span class="rb-k">SOLAR YIELD</span><span id="anSolarKwh" class="rb-v c-pv">-- kWh</span></div>
             <div class="ribbon-box"><span class="rb-k">PEAK SOLAR PV</span><span id="anPeakPv" class="rb-v c-pv">-- W</span></div>
-            <div class="ribbon-box"><span class="rb-k">PEAK HOME LOAD</span><span id="anPeakLoad" class="rb-v c-load">-- W</span></div>
-            <div class="ribbon-box"><span class="rb-k">TEMP RANGE (4557)</span><span id="anTempRange" class="rb-v c-warn">-- °C</span></div>
+            <div class="ribbon-box"><span class="rb-k">PEAK AC LOAD</span><span id="anPeakLoad" class="rb-v c-load">-- W</span></div>
+            <div class="ribbon-box"><span class="rb-k">CORE TEMP (4557)</span><span id="anTempRange" class="rb-v c-warn">-- °C</span></div>
             <div class="ribbon-box"><span class="rb-k">BATTERY SOC SPAN</span><span id="anSocRange" class="rb-v c-batt">--%</span></div>
             <div class="ribbon-box"><span class="rb-k">VOLTAGE SPAN</span><span id="anVoltRange" class="rb-v c-batt">-- V</span></div>
           </div>
 
-          <div class="grid-2">
-            <div class="panel">
-              <div class="panel-head">
-                <div>
-                  <h3 class="panel-title">Solar PV Generation vs. Residence Load (W)</h3>
-                  <p class="panel-sub">Intraday power balance</p>
-                </div>
-              </div>
+          <div class="split-2">
+            <div class="monolith-panel">
+              <div class="pane-header"><div><div class="micro-code">CHART-01 // POWER BALANCE</div><h3 class="pane-title">Solar PV vs. Residence AC Load (W)</h3></div></div>
               <div class="chart-box"><canvas id="chartPower"></canvas></div>
             </div>
-
-            <div class="panel">
-              <div class="panel-head">
-                <div>
-                  <h3 class="panel-title">Battery SOC (%) &amp; Bus Voltage (V)</h3>
-                  <p class="panel-sub">Calibrated with 44.0V Smart Guard &amp; 43.0V Hardware Comeback lines</p>
-                </div>
-              </div>
+            <div class="monolith-panel">
+              <div class="pane-header"><div><div class="micro-code">CHART-02 // 48V GEL STORAGE</div><h3 class="pane-title">Battery SOC (%) &amp; Terminal Voltage (V)</h3></div></div>
               <div class="chart-box"><canvas id="chartBattery"></canvas></div>
             </div>
-
-            <div class="panel">
-              <div class="panel-head">
-                <div>
-                  <h3 class="panel-title">Inverter Core Temp (°C) &amp; Grid Stability (V)</h3>
-                  <p class="panel-sub">Modbus Reg 4557 thermal profile (75°C Warn / 85°C Redline) &amp; AC mains</p>
-                </div>
-              </div>
+            <div class="monolith-panel">
+              <div class="pane-header"><div><div class="micro-code">CHART-03 // THERMAL &amp; MAINS</div><h3 class="pane-title">Core Temp (°C, Reg 4557) &amp; Grid Voltage (V)</h3></div></div>
               <div class="chart-box"><canvas id="chartThermalGrid"></canvas></div>
             </div>
-
-            <div class="panel">
-              <div class="panel-head">
-                <div>
-                  <h3 class="panel-title">Multi-Day Solar Yield (kWh) &amp; Peak Thermal (°C)</h3>
-                  <p class="panel-sub">Recorded daily performance summaries</p>
-                </div>
-              </div>
+            <div class="monolith-panel">
+              <div class="pane-header"><div><div class="micro-code">CHART-04 // SUPABASE MULTI-DAY</div><h3 class="pane-title">Daily Solar Yield (kWh) &amp; Peak Temp (°C)</h3></div></div>
               <div class="chart-box"><canvas id="chartMultiDay"></canvas></div>
             </div>
           </div>
         </section>
 
         <!-- =======================================================
-             VIEW 3: AUTOMATION & MANUAL CONTROLS
+             VIEW 3: DISPATCH, AUTOMATION & 24H SCHEDULE
         ======================================================== -->
         <section id="view-controls" class="view">
-          <div class="panel">
-            <div class="panel-head">
+          <div class="monolith-panel">
+            <div class="pane-header">
               <div>
-                <h2 class="panel-title">Manual Inverter Override Console</h2>
-                <p class="panel-sub">Signed SHA-1 real-time dispatch to PowMr POW-HVM6.2M-48V-N</p>
+                <div class="micro-code">CMD // MANUAL INVERTER DISPATCH</div>
+                <h2 class="pane-title">Signed SHA-1 Priority Override Console</h2>
               </div>
               <label class="switch-inline">
                 <input type="checkbox" id="chkForceBilling" />
@@ -673,56 +695,52 @@
             <div class="cmd-grid">
               <button class="cmd-tile tile-pv" data-action="set-solar">
                 <div class="cmd-ico"><svg class="ic"><use href="#ico-sun"/></svg></div>
-                <div class="cmd-name">Switch to SOLAR First</div>
-                <div class="cmd-desc">Output Source Priority = 1</div>
+                <div class="cmd-name">SOLAR FIRST</div>
+                <div class="cmd-desc">Priority = 1 (SUB)</div>
               </button>
               <button class="cmd-tile tile-batt" data-action="set-sbu">
                 <div class="cmd-ico"><svg class="ic"><use href="#ico-battery"/></svg></div>
-                <div class="cmd-name">Switch to SBU Mode</div>
-                <div class="cmd-desc">Output Source Priority = 2</div>
+                <div class="cmd-name">SBU BATTERY</div>
+                <div class="cmd-desc">Priority = 2 (SBU)</div>
               </button>
               <button class="cmd-tile tile-load" data-action="read-status">
                 <div class="cmd-ico"><svg class="ic"><use href="#ico-activity"/></svg></div>
-                <div class="cmd-name">Query Active Priority</div>
-                <div class="cmd-desc">Read Output Source Priority</div>
+                <div class="cmd-name">QUERY MODE</div>
+                <div class="cmd-desc">Read Active Priority</div>
               </button>
-              <button class="cmd-tile tile-neutral" id="btnCtrlTelemetry">
+              <button class="cmd-tile" id="btnCtrlTelemetry">
                 <div class="cmd-ico"><svg class="ic"><use href="#ico-radio"/></svg></div>
-                <div class="cmd-name">Poll Live Telemetry</div>
-                <div class="cmd-desc">Cloud + Modbus Reg 4557 / 4517</div>
+                <div class="cmd-name">POLL MODBUS</div>
+                <div class="cmd-desc">Cloud + Reg 4557/4517</div>
               </button>
-              <button class="cmd-tile tile-neutral" id="btnCtrlAuthTest">
+              <button class="cmd-tile" id="btnCtrlAuthTest">
                 <div class="cmd-ico"><svg class="ic"><use href="#ico-lock"/></svg></div>
-                <div class="cmd-name">Refresh Auth Session</div>
-                <div class="cmd-desc">Dynamic SHA-1 Token Renewal</div>
+                <div class="cmd-name">REFRESH AUTH</div>
+                <div class="cmd-desc">Dynamic SHA-1 Token</div>
               </button>
             </div>
 
             <div id="cmdOutputBox" class="cmd-console hidden">
               <div class="cmd-console-head">
-                <span id="cmdOutputTitle">Response</span>
-                <button id="btnClearCmd" class="btn-link">Clear</button>
+                <span id="cmdOutputTitle">RESPONSE</span>
+                <button id="btnClearCmd" class="btn-link">CLEAR</button>
               </div>
               <pre id="cmdOutputPre"></pre>
             </div>
           </div>
 
-          <!-- 24-Hour Precision Schedule Gantt -->
-          <div class="panel">
-            <div class="panel-head">
+          <div class="monolith-panel">
+            <div class="pane-header">
               <div>
-                <h3 class="panel-title">24-Hour Priority Schedule ({{ timezone_name }})</h3>
-                <p class="panel-sub">Billing-period gate automatically shifts Solar start from 04:00 to 10:00 on days 24–26</p>
+                <div class="micro-code">SCHED-24H // PRIORITY TIMELINE ({{ timezone_name }})</div>
+                <h3 class="pane-title">Standard Cycle (04:00) vs. Billing Cycle Days 24–26 (10:00)</h3>
               </div>
-              <span id="timelineStatusBadge" class="chip chip-emerald">Normal Schedule Active</span>
+              <span id="timelineStatusBadge" class="tag-mono">STANDARD</span>
             </div>
 
             <div class="gantt-wrap">
               <div class="gantt-row">
-                <div class="gantt-lbl">
-                  <strong>Standard Cycle</strong>
-                  <span>Days 1–23, 27–31</span>
-                </div>
+                <div class="gantt-lbl"><strong>Standard Cycle</strong><span>Days 1–23, 27–31</span></div>
                 <div class="gantt-track">
                   <div class="g-seg g-sbu" style="left:0%;width:16.66%">SBU</div>
                   <div class="g-seg g-solar" style="left:16.66%;width:60.42%">SOLAR FIRST (04:00 – 18:30)</div>
@@ -730,12 +748,8 @@
                   <div class="g-now" id="tlMarkerNormal"></div>
                 </div>
               </div>
-
               <div class="gantt-row">
-                <div class="gantt-lbl">
-                  <strong>Billing Cycle</strong>
-                  <span>Days 24, 25, 26</span>
-                </div>
+                <div class="gantt-lbl"><strong>Billing Cycle</strong><span>Days 24, 25, 26</span></div>
                 <div class="gantt-track">
                   <div class="g-seg g-sbu" style="left:0%;width:41.66%">SBU EXTENDED (00:00 – 10:00)</div>
                   <div class="g-seg g-billing" style="left:41.66%;width:35.42%">LATE SOLAR (10:00 – 18:30)</div>
@@ -743,39 +757,31 @@
                   <div class="g-now" id="tlMarkerBilling"></div>
                 </div>
               </div>
-
               <div class="gantt-axis">
                 <span>00:00</span><span>04:00</span><span>08:00</span><span>10:00</span><span>12:00</span><span>16:00</span><span>18:30</span><span>22:00</span><span>24:00</span>
               </div>
             </div>
           </div>
 
-          <div class="grid-2">
-            <div class="panel">
-              <div class="panel-head">
-                <h3 class="panel-title">Scheduled Jobs (APScheduler)</h3>
-                <span id="schedAlivePill" class="chip chip-emerald">THREAD ALIVE</span>
+          <div class="split-2">
+            <div class="monolith-panel">
+              <div class="pane-header">
+                <div><div class="micro-code">DAEMON // APSCHEDULER</div><h3 class="pane-title">Active Cron &amp; Polling Jobs</h3></div>
+                <span id="schedAlivePill" class="tag-mono">ALIVE</span>
               </div>
               <div class="table-wrap">
                 <table class="data-table">
-                  <thead>
-                    <tr><th>Job Name</th><th>Next Execution</th><th>Countdown</th></tr>
-                  </thead>
-                  <tbody id="jobsTableBody">
-                    <tr><td colspan="3" class="empty-cell">Loading scheduler...</td></tr>
-                  </tbody>
+                  <thead><tr><th>Job Name</th><th>Next Execution</th><th>Countdown</th></tr></thead>
+                  <tbody id="jobsTableBody"><tr><td colspan="3" class="empty-cell">Loading jobs...</td></tr></tbody>
                 </table>
               </div>
             </div>
 
-            <div class="panel">
-              <div class="panel-head">
-                <h3 class="panel-title">Autonomous Safety Guards</h3>
-                <span class="chip chip-sky">5m Poll</span>
+            <div class="monolith-panel">
+              <div class="pane-header">
+                <div><div class="micro-code">GUARDS // AUTONOMOUS SAFETY</div><h3 class="pane-title">Protection Thresholds (5m Poll)</h3></div>
               </div>
-              <div id="guardsMatrix" class="kv-grid">
-                <div class="empty-state">Loading guard parameters...</div>
-              </div>
+              <div id="guardsMatrix" class="kv-grid"></div>
             </div>
           </div>
         </section>
@@ -784,10 +790,10 @@
              VIEW 4: HARDWARE PARAMETERS & MODBUS INSPECTOR
         ======================================================== -->
         <section id="view-hardware" class="view">
-          <div class="panel toolbar-bar">
+          <div class="monolith-panel toolbar-bar">
             <div class="tb-group">
               <div class="tab-strip">
-                <button class="tab-btn active" data-hwtab="programs">Manual Matrix (00–42) <span id="cntPrograms" class="tab-cnt">--</span></button>
+                <button class="tab-btn active" data-hwtab="programs">Manual Matrix 00–42 <span id="cntPrograms" class="tab-cnt">--</span></button>
                 <button class="tab-btn" data-hwtab="params">Live Telemetry <span id="cntParams" class="tab-cnt">--</span></button>
                 <button class="tab-btn" data-hwtab="controls">Remote Controls <span id="cntControls" class="tab-cnt">--</span></button>
                 <button class="tab-btn" data-hwtab="modbus">Modbus &amp; Faults <span id="cntModbus" class="tab-cnt">--</span></button>
@@ -802,106 +808,88 @@
               <input type="search" id="hwSearch" class="field-input field-search" placeholder="Search program #, register, Grid-Tie..." />
               <button id="btnRefreshHw" class="btn btn-primary btn-sm">
                 <svg class="ic ic-sm"><use href="#ico-refresh"/></svg>
-                <span>Fetch Snapshot</span>
+                <span>FETCH</span>
               </button>
             </div>
           </div>
 
-          <div class="panel hw-id-bar">
-            <span><strong>Hardware:</strong> PowMr POW-HVM6.2M-48V-N (6.2kW / 48V)</span>
+          <div class="monolith-panel hw-id-bar">
+            <span><strong>MODEL:</strong> PowMr POW-HVM6.2M-48V-N</span>
             <span id="hwMetaSn">SN: --</span>
             <span id="hwMetaPn">PN: --</span>
             <span id="hwMetaDev">DEVCODE: -- / ADDR: --</span>
-            <span id="hwMetaReg4535">Reg 4535: --</span>
-            <span id="hwMetaTs">Synced: --</span>
+            <span id="hwMetaReg4535">REG 4535: --</span>
+            <span id="hwMetaTs">SYNCED: --</span>
           </div>
 
-          <!-- Tab 1: Complete Official Manual 32-Program Matrix (00..42) -->
+          <!-- Tab 1: Complete 33-Program Manual Matrix -->
           <div id="hwPanelPrograms" class="hw-panel active">
-            <div class="panel">
-              <div class="panel-head">
+            <div class="monolith-panel">
+              <div class="pane-header">
                 <div>
-                  <h3 class="panel-title">Complete Hardware Parameter Catalog — Manual Programs 00–42</h3>
-                  <p class="panel-sub">Full PowMr POW-HVM6.2M-48V-N specification combining Live Cloud, Direct Modbus Bitmask Decode (Reg 4535), and Local HMI-Only parameters (Grid-Tie 37/38, LED Ring 39, Dual Output 41/42)</p>
+                  <div class="micro-code">CATALOG // MANUAL REV 1227 (PROGRAMS 00–42)</div>
+                  <h3 class="pane-title">Complete Hardware Parameter Matrix</h3>
                 </div>
-                <span class="chip chip-sky">Manual Rev 1227</span>
+                <span class="tag-mono">REG 4535 TRUE DECODE</span>
               </div>
               <div class="table-wrap">
                 <table class="data-table">
                   <thead>
                     <tr>
-                      <th>Prog</th>
-                      <th>Category</th>
-                      <th>Parameter</th>
-                      <th>Active / Configured Value</th>
-                      <th>Factory Default &amp; Range</th>
-                      <th>Register</th>
-                      <th>Telemetry Availability</th>
+                      <th>Prog</th><th>Category</th><th>Parameter</th><th>Active / Configured Value</th>
+                      <th>Default &amp; Range</th><th>Register</th><th>Telemetry Source</th>
                     </tr>
                   </thead>
-                  <tbody id="hwProgramsBody"><tr><td colspan="7" class="empty-cell">Loading full manual parameter matrix...</td></tr></tbody>
+                  <tbody id="hwProgramsBody"><tr><td colspan="7" class="empty-cell">Loading parameter catalog...</td></tr></tbody>
                 </table>
               </div>
             </div>
 
-            <div class="grid-2" style="margin-top:16px">
-              <div class="panel">
-                <div class="panel-head">
-                  <div>
-                    <h3 class="panel-title">Operating Mode #4 — Grid-Tie Specifications (Manual Table 5)</h3>
-                    <p class="panel-sub">Official POW-HVM6.2M-48V-N hybrid feed-in electrical ratings</p>
-                  </div>
-                  <span class="chip chip-amber">HYd • 18–22 A</span>
+            <div class="split-2" style="margin-top:16px">
+              <div class="monolith-panel">
+                <div class="pane-header">
+                  <div><div class="micro-code">MODE-04 // TABLE 5 RATINGS</div><h3 class="pane-title">Grid-Tie Hybrid Specifications</h3></div>
+                  <span class="tag-mono">HYd • 18–22 A</span>
                 </div>
                 <div id="hwGridTieSpecs" class="kv-grid"></div>
               </div>
 
-              <div class="panel">
-                <div class="panel-head">
-                  <div>
-                    <h3 class="panel-title">Local HMI-Only &amp; Derived Telemetry Boundaries</h3>
-                    <p class="panel-sub">Hardware signals outside Eybond Wi-Fi logger Modbus block (4501–4561)</p>
-                  </div>
-                  <span class="chip chip-neutral">Protocol Scope</span>
+              <div class="monolith-panel">
+                <div class="pane-header">
+                  <div><div class="micro-code">BOUNDARY // PROTOCOL SCOPE</div><h3 class="pane-title">Local HMI-Only &amp; Derived Telemetry</h3></div>
                 </div>
                 <div id="hwLocalSensors" class="event-list"></div>
               </div>
             </div>
           </div>
 
-          <!-- Tab 2: Live Categorized Cloud + True Reg 4535 Parameters -->
+          <!-- Tab 2: Live Categorized Telemetry -->
           <div id="hwPanelParams" class="hw-panel">
             <div id="hwCategoriesGrid" class="hw-cat-grid">
-              <div class="panel empty-state">Loading hardware telemetry snapshot...</div>
+              <div class="monolith-panel empty-state">Loading live hardware parameters...</div>
             </div>
           </div>
 
-          <!-- Tab 3: Remote Controllable Settings (31) -->
+          <!-- Tab 3: Remote Controls -->
           <div id="hwPanelControls" class="hw-panel">
-            <div class="panel">
-              <div class="panel-head">
-                <div>
-                  <h3 class="panel-title">31 Remotely Controllable Inverter Settings</h3>
-                  <p class="panel-sub">Read-only schema from ShineMonitor queryDeviceCtrlField</p>
-                </div>
+            <div class="monolith-panel">
+              <div class="pane-header">
+                <div><div class="micro-code">CTRL // QUERYDEVICECTRLFIELD</div><h3 class="pane-title">31 Remotely Controllable Settings</h3></div>
               </div>
               <div class="table-wrap">
                 <table class="data-table">
-                  <thead><tr><th>Parameter ID</th><th>Setting Name</th><th>Options</th><th>Valid Values / Range</th></tr></thead>
+                  <thead><tr><th>Parameter ID</th><th>Setting Name</th><th>Options</th><th>Allowed Values / Range</th></tr></thead>
                   <tbody id="hwControlsBody"><tr><td colspan="4" class="empty-cell">Loading controllable fields...</td></tr></tbody>
                 </table>
               </div>
             </div>
           </div>
 
-          <!-- Tab 4: Raw Modbus Registers (4501–4561) + Official Fault/Warning Reference -->
+          <!-- Tab 4: Raw Modbus & Faults -->
           <div id="hwPanelModbus" class="hw-panel">
-            <div class="panel">
-              <div class="panel-head">
-                <div>
-                  <h3 class="panel-title">Raw Modbus Holding Registers (4501 – 4561)</h3>
-                  <p class="panel-sub">Decoded from queryDeviceLastRawData — Highlighted: 4517 (DC Bus V), 4535 (Settings Bitmask), 4557 (Core Temp °C)</p>
-                </div>
+            <div class="monolith-panel">
+              <div class="pane-header">
+                <div><div class="micro-code">RAW // 61 HOLDING REGISTERS (4501–4561)</div><h3 class="pane-title">Modbus Binary Frame Map</h3></div>
               </div>
               <div class="table-wrap">
                 <table class="data-table">
@@ -911,28 +899,21 @@
               </div>
             </div>
 
-            <div class="grid-2" style="margin-top:16px">
-              <div class="panel">
-                <div class="panel-head">
-                  <h3 class="panel-title">Official Fault Reference Codes (Manual Sec 5.8)</h3>
-                  <span class="chip chip-danger">16 Codes</span>
-                </div>
+            <div class="split-2" style="margin-top:16px">
+              <div class="monolith-panel">
+                <div class="pane-header"><div><div class="micro-code">SEC 5.8 // FAULT CODES</div><h3 class="pane-title">Official Fault Reference (16 Codes)</h3></div></div>
                 <div class="table-wrap">
                   <table class="data-table">
-                    <thead><tr><th>Code</th><th>Fault Event Description</th></tr></thead>
+                    <thead><tr><th>Code</th><th>Fault Event</th></tr></thead>
                     <tbody id="hwFaultCodesBody"></tbody>
                   </table>
                 </div>
               </div>
-
-              <div class="panel">
-                <div class="panel-head">
-                  <h3 class="panel-title">Official Warning Indicators (Manual Sec 5.9)</h3>
-                  <span class="chip chip-amber">8 Indicators</span>
-                </div>
+              <div class="monolith-panel">
+                <div class="pane-header"><div><div class="micro-code">SEC 5.9 // WARNINGS</div><h3 class="pane-title">Official Warning Indicators (8 Codes)</h3></div></div>
                 <div class="table-wrap">
                   <table class="data-table">
-                    <thead><tr><th>Code</th><th>Warning Event</th><th>Audible Alarm</th></tr></thead>
+                    <thead><tr><th>Code</th><th>Warning Event</th><th>Alarm</th></tr></thead>
                     <tbody id="hwWarningCodesBody"></tbody>
                   </table>
                 </div>
@@ -942,10 +923,10 @@
         </section>
 
         <!-- =======================================================
-             VIEW 5: PERSISTENT AUDIT & EVENT LOGS
+             VIEW 5: PERSISTENT AUDIT LEDGER
         ======================================================== -->
         <section id="view-logs" class="view">
-          <div class="panel toolbar-bar">
+          <div class="monolith-panel toolbar-bar">
             <div class="tb-group">
               <select id="logFilterStatus" class="field-input">
                 <option value="">All Statuses</option>
@@ -964,144 +945,123 @@
                 <option value="warning-alert">warning-alert</option>
               </select>
               <input type="search" id="logSearch" class="field-input field-search" placeholder="Search log messages..." />
-              <button id="btnRefreshLogs" class="btn btn-primary btn-sm">Refresh</button>
+              <button id="btnRefreshLogs" class="btn btn-primary btn-sm">REFRESH</button>
             </div>
             <div class="tb-group">
-              <span id="logCountBadge" class="chip chip-neutral">0 rows</span>
+              <span id="logCountBadge" class="tag-mono">0 ROWS</span>
               <a href="/api/export/csv?type=logs" class="btn btn-ghost btn-sm">
                 <svg class="ic ic-sm"><use href="#ico-download"/></svg>
-                <span>Export CSV</span>
+                <span>EXPORT CSV</span>
               </a>
             </div>
           </div>
 
-          <div class="panel">
+          <div class="monolith-panel">
             <div class="table-wrap">
               <table class="data-table">
                 <thead><tr><th>Timestamp</th><th>Action</th><th>Trigger</th><th>Status</th><th>Details</th></tr></thead>
-                <tbody id="logsTableBody"><tr><td colspan="5" class="empty-cell">Loading audit logs...</td></tr></tbody>
+                <tbody id="logsTableBody"><tr><td colspan="5" class="empty-cell">Loading audit ledger...</td></tr></tbody>
               </table>
             </div>
           </div>
         </section>
 
         <!-- =======================================================
-             VIEW 6: PLATFORM, FREE SUPABASE DB, TELEGRAM & CONCERNS
+             VIEW 6: PLATFORM, ASSET METADATA, DB, ALERTS & CARE
         ======================================================== -->
         <section id="view-health" class="view">
-          <div class="grid-2">
-            <!-- Runtime & Keep-Alive -->
-            <div class="panel">
-              <div class="panel-head">
-                <div>
-                  <h3 class="panel-title">Runtime &amp; Keep-Alive Telemetry</h3>
-                  <p class="panel-sub">Render Free Web Service + UptimeRobot 24/7 loop</p>
-                </div>
-                <span class="chip chip-emerald">ACTIVE</span>
+          <div class="split-2">
+            <div class="monolith-panel">
+              <div class="pane-header">
+                <div><div class="micro-code">INFRA // RENDER + UPTIMEROBOT</div><h3 class="pane-title">Runtime &amp; Keep-Alive Telemetry</h3></div>
+                <span class="tag-mono c-batt">24/7 FREE</span>
               </div>
               <div id="healthRuntimeGrid" class="kv-grid"></div>
             </div>
 
-            <!-- Multi-Channel Notifications (Telegram Free Unlimited + LINE) -->
-            <div class="panel">
-              <div class="panel-head">
-                <div>
-                  <h3 class="panel-title">Notification Router (Telegram + LINE)</h3>
-                  <p class="panel-sub">Unlimited free Telegram alerts + optional LINE Critical-Only quota saver</p>
-                </div>
+            <div class="monolith-panel">
+              <div class="pane-header">
+                <div><div class="micro-code">NOTIFY // TELEGRAM + LINE ROUTER</div><h3 class="pane-title">Alert Delivery Channels</h3></div>
                 <button id="btnTestNotify" class="btn btn-primary btn-sm">
                   <svg class="ic ic-sm"><use href="#ico-send"/></svg>
-                  <span>Send Test Alert</span>
+                  <span>TEST ALERT</span>
                 </button>
               </div>
               <div id="healthNotifyGrid" class="kv-grid"></div>
-              <div class="setup-box">
-                <div class="setup-title">2-Minute Free Unlimited Telegram Setup ($0/mo)</div>
-                <ol class="setup-list">
-                  <li>Open Telegram, message <code>@BotFather</code>, send <code>/newbot</code>, and copy the Bot Token.</li>
-                  <li>Message your new bot once, then get your numeric Chat ID from <code>@userinfobot</code>.</li>
-                  <li>Add <code>TELEGRAM_BOT_TOKEN</code> &amp; <code>TELEGRAM_CHAT_ID</code> in Render Environment.</li>
-                  <li>Optional: Set <code>LINE_CRITICAL_ONLY=true</code> so LINE only fires on emergencies (staying well under 300/mo!).</li>
-                </ol>
-              </div>
             </div>
           </div>
 
-          <!-- Zero-Cost Database Persistence (Supabase Ready) -->
-          <div class="panel">
-            <div class="panel-head">
-              <div>
-                <h3 class="panel-title">Database Engine &amp; Permanent Free Cloud Storage</h3>
-                <p class="panel-sub">Zero-cost SQLite + Cloud Backfill active now — plug in Supabase Free 500MB PostgreSQL for 20+ years permanent history</p>
+          <div class="split-2">
+            <div class="monolith-panel">
+              <div class="pane-header">
+                <div><div class="micro-code">PERSISTENCE // SUPABASE POSTGRESQL</div><h3 class="pane-title">Database Engine Telemetry</h3></div>
+                <span id="healthDbBadge" class="tag-mono">--</span>
               </div>
-              <span id="healthDbBadge" class="chip chip-sky">SQLite</span>
+              <div id="healthDbGrid" class="kv-grid"></div>
             </div>
-            <div id="healthDbGrid" class="kv-grid kv-grid-3"></div>
-            <div class="setup-box">
-              <div class="setup-title">2-Minute Supabase Free PostgreSQL Setup ($0/mo — Zero Compute-Hour Cap)</div>
-              <ol class="setup-list">
-                <li>Create a free project at <strong>supabase.com</strong> (500 MB free forever; never pauses because our poller writes every 5 min).</li>
-                <li>Go to <strong>Connect → Transaction/Session Pooler (IPv4)</strong> and copy the <code>postgresql://...</code> URI.</li>
-                <li>Paste it into Render Environment as <code>DATABASE_URL</code> and redeploy — tables auto-create and persist permanently!</li>
-              </ol>
+
+            <div class="monolith-panel">
+              <div class="pane-header">
+                <div><div class="micro-code">ASSET // PLANT #5471981</div><h3 class="pane-title">Hardware &amp; Protocol Metadata</h3></div>
+              </div>
+              <div id="healthAssetGrid" class="kv-grid"></div>
             </div>
           </div>
 
-          <!-- Hardware & Thermal Concerns Tracker -->
-          <div class="panel">
-            <div class="panel-head">
+          <div class="monolith-panel">
+            <div class="pane-header">
               <div>
-                <h3 class="panel-title">Tracked Hardware, Thermal &amp; Safety Action Plan</h3>
-                <p class="panel-sub">Synchronized with <code>docs/CONCERNS_AND_ACTION_ITEMS.md</code></p>
+                <div class="micro-code">MAINTENANCE // ENGINEERING ACTION PLAN</div>
+                <h3 class="pane-title">Thermal Care, Verified Protections &amp; 4×200Ah GEL Optimization</h3>
               </div>
-              <span class="chip chip-amber">Checklist</span>
+              <span class="tag-mono">SYNCED WITH DOCS</span>
             </div>
 
             <div class="concerns-grid">
               <div class="concern-card c-high">
                 <div class="concern-head">
-                  <span class="chip chip-danger">HIGH PRIORITY</span>
-                  <div class="concern-title">Midday Heat (88–89°C) &amp; Grid-Tie Export Load</div>
+                  <span class="tag-mono c-batt">FILTER CLEANED: −7°C TO −8°C DROP</span>
+                  <div class="concern-title">Thermal Core &amp; Grid-Tie Load</div>
                 </div>
                 <p class="concern-desc">
-                  Peak ~4.9 kW midday PV under <strong>Program 37 = HYd</strong> + <strong>Program 38 = 18–22 A</strong> (~4.1–5.1 kW Grid export) drives Reg 4557 to <strong>88–89°C</strong> (Error 02 trips ~95–100°C).
+                  Cleaning both side Anti-Dust Kit foam filters on <strong>2026-12-27</strong> dropped midday peak from <strong>89°C → 81–82°C</strong> (staying safely below the 85°C redline)!
                 </p>
                 <ol class="action-steps">
-                  <li><strong>Clean factory Anti-Dust Kit foam monthly</strong> (Manual Sec 6: loosen 2 top screws, pull side dust filter &amp; wash/blow clean).</li>
-                  <li><strong>Consider derating Program 38</strong> from 22A → 16–18A during peak hot season to cut IGBT thermal load by 8–12°C.</li>
-                  <li><strong>Inspect both internal fans</strong> &amp; add an external fan (~฿150–300 on 11:00–15:00 timer) blowing upward across intake.</li>
-                  <li><strong>Cross-check LCD Inv NTC &amp; PV NTC</strong> at midday peak (Manual Sec 5.5 shows both sensors on screen).</li>
+                  <li><strong>Repeat monthly</strong> (Manual Sec 6): loosen 2 top screws &amp; clean both side foam filters every 30 days.</li>
+                  <li><strong>Hot-season lever:</strong> If summer peaks return above 85°C, step <code>P38</code> Grid-Tie current from <code>20–22A</code> → <code>16–18A</code>.</li>
+                  <li><strong>Cross-check LCD PV NTC</strong> alongside Inv NTC (Reg 4557) during peak sun.</li>
                 </ol>
               </div>
 
               <div class="concern-card c-med">
                 <div class="concern-head">
-                  <span class="chip chip-emerald">VERIFIED COMPLETE (Reg 4535 = 0x01FC)</span>
-                  <div class="concern-title">SmartESS Protection Toggles Confirmed Active</div>
+                  <span class="tag-mono c-pv">RECOMMENDED FOR 4×12V 200Ah GEL</span>
+                  <div class="concern-title">Tropical GEL Battery Longevity</div>
                 </div>
                 <p class="concern-desc">
-                  Live Modbus EEPROM diff (<code>0x0164 → 0x01FC</code>) confirmed all 3 recommended protections are now <strong>Enabled</strong>:
+                  Sealed VRLA GEL cannot be refilled if over-voltage gasses in Thailand heat (30–38°C):
                 </p>
                 <ul class="action-steps">
-                  <li><strong>Prog 06 — Overload Auto Restart:</strong> Enabled (Bit 3 = 1).</li>
-                  <li><strong>Prog 07 — Over-Temp Auto Restart:</strong> Enabled (Bit 4 = 1).</li>
-                  <li><strong>Prog 23 — Overload Bypass to Grid:</strong> Enabled (Bit 7 = 1).</li>
-                  <li><strong>Optional refinement:</strong> Consider setting Prog 10 Output Voltage to <code>230V</code> (closer to 235–240V Thai mains).</li>
+                  <li><strong>Lower Float (P27):</strong> <code>55.0V → 54.0–54.4V</code> (<code>13.5–13.6V/batt</code>) &amp; <code>P13 → 54.0V</code>.</li>
+                  <li><strong>Refine Bulk (P26):</strong> <code>57.2V → 56.4–56.8V</code> (<code>14.1–14.2V/batt</code>).</li>
+                  <li><strong>Raise Low Cut-off (P29):</strong> <code>40.0V → 42.0V</code> (<code>10.5V/batt</code>) to prevent deep sulfation.</li>
+                  <li><strong>Keep P02 = 30A (0.15C) &amp; P30 Eq = Disabled</strong> — both are textbook optimal!</li>
                 </ul>
               </div>
 
               <div class="concern-card c-low">
                 <div class="concern-head">
-                  <span class="chip chip-sky">MONITORING</span>
-                  <div class="concern-title">Overnight Standby Drain &amp; Linear SOC</div>
+                  <span class="tag-mono c-batt">VERIFIED LIVE • REG 4535 = 0x01FC</span>
+                  <div class="concern-title">EEPROM Safety Protections Active</div>
                 </div>
                 <p class="concern-desc">
-                  With <code>Solar Only</code> charging, ~40–50W inverter standby gradually lowers overnight battery voltage (e.g., 47.1V / 69% → 44.8V / 46%).
+                  Hardware bitmask diff (<code>0x0164 → 0x01FC</code>) confirmed all 3 recommended protections are active:
                 </p>
                 <ul class="action-steps">
-                  <li>Linear V-to-SOC mapping: <code>44.8V ≈ 46%</code>, <code>44.0V ≈ 38%</code>, <code>43.0V ≈ 28%</code>.</li>
-                  <li>Smart Battery Guard (<code>44.0V / 25%</code>) protects above the hardware <code>43.0V</code> comeback point.</li>
-                  <li>Adjust <code>BATTERY_MIN_VOLTAGE</code> to <code>43.5</code> in Render if deeper SBU discharge is desired.</li>
+                  <li><strong>P06 Overload Auto Restart:</strong> Enabled (Bit 3).</li>
+                  <li><strong>P07 Over-Temp Auto Restart:</strong> Enabled (Bit 4).</li>
+                  <li><strong>P23 Overload Bypass to Grid:</strong> Enabled (Bit 7).</li>
+                  <li><strong>Optional P10 Output V:</strong> <code>220V → 230V</code> closer to 235–240V Thai mains.</li>
                 </ul>
               </div>
             </div>
@@ -1111,14 +1071,12 @@
     </div>
   </div>
 
-  <!-- =========================================================================
-       RIGHT SLIDE-OVER HARDWARE SUBSYSTEM INSPECTOR DRAWER
-  ========================================================================== -->
+  <!-- RIGHT SLIDE-OVER HARDWARE SUBSYSTEM INSPECTOR DRAWER -->
   <div id="drawerBackdrop" class="drawer-backdrop hidden"></div>
   <aside id="inspectDrawer" class="inspect-drawer" aria-hidden="true">
     <div class="drawer-head">
       <div>
-        <div id="drawerKicker" class="drawer-kicker">SUBSYSTEM INSPECTOR</div>
+        <div id="drawerKicker" class="micro-code">SUBSYSTEM INSPECTOR</div>
         <h3 id="drawerTitle" class="drawer-title">Hardware Details</h3>
       </div>
       <button id="btnCloseDrawer" class="icon-btn" aria-label="Close Inspector">
@@ -1126,23 +1084,23 @@
       </button>
     </div>
     <div class="drawer-visual">
-      <img id="drawerImg" src="" alt="" width="160" height="160" />
+      <img id="drawerImg" src="" alt="" width="168" height="168" />
     </div>
     <div id="drawerMetrics" class="drawer-metrics"></div>
     <div class="drawer-foot">
-      <button id="btnDrawerDeep" class="btn btn-ghost btn-sm" style="width:100%">Open Full Hardware &amp; Modbus Table</button>
+      <button id="btnDrawerDeep" class="btn btn-ghost btn-sm" style="width:100%">OPEN FULL HARDWARE &amp; MODBUS CATALOG</button>
     </div>
   </aside>
 
   <!-- Optional API Key Modal -->
   <div id="apiKeyModal" class="modal-backdrop hidden">
     <div class="modal-card">
-      <h3>Configure API Key</h3>
-      <p class="panel-sub">Required for manual dispatch actions when <code>API_KEY</code> is enabled.</p>
+      <div class="micro-code">AUTH // API KEY</div>
+      <h3>Configure Dispatch API Key</h3>
       <input type="password" id="apiKeyInput" class="field-input" placeholder="Enter X-API-Key..." />
       <div class="modal-actions">
-        <button id="btnCancelKey" class="btn btn-ghost btn-sm">Cancel</button>
-        <button id="btnSaveKey" class="btn btn-primary btn-sm">Save Key</button>
+        <button id="btnCancelKey" class="btn btn-ghost btn-sm">CANCEL</button>
+        <button id="btnSaveKey" class="btn btn-primary btn-sm">SAVE KEY</button>
       </div>
     </div>
   </div>

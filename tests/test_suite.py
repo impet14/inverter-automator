@@ -113,6 +113,13 @@ class TestInverterDatabase(unittest.TestCase):
         self.assertIn("inverter_temp_c", csv_txt)
         self.assertIn("89.0", csv_txt)
 
+        # Empty 0-sample future date should NOT pollute get_daily_summaries()
+        self.db.upsert_daily_summary("2026-12-30", solar_kwh=0.0)
+        sums_filtered = self.db.get_daily_summaries(limit=10)
+        dates = [s["date"] for s in sums_filtered]
+        self.assertIn("2026-12-27", dates)
+        self.assertNotIn("2026-12-30", dates)
+
     def test_activity_logs_filtering_and_stats(self):
         self.db.insert_activity_log("2026-12-27 04:00:00", "set-solar", "scheduled", "success", "Switched to SOLAR")
         self.db.insert_activity_log("2026-12-27 12:30:00", "temp-alert", "monitor", "failure", "[CRITICAL] Temp 89°C")
@@ -264,12 +271,54 @@ class TestFlaskAppAndGuards(unittest.TestCase):
                 self.assertEqual(ri.status_code, 200, f"Missing static asset {img}")
 
     def test_economics_notifications_and_telegram_router(self):
+        # Populate representative live telemetry for engineering KPI calculations
+        self.app_mod.latest_telemetry = {
+            "success": True,
+            "pv_power": 3600.0,
+            "pv_voltage": 225.0,
+            "load_power": 158.0,
+            "load_apparent_power": 259.0,
+            "output_voltage": 235.5,
+            "grid_voltage": 235.5,
+            "grid_frequency": 50.0,
+            "grid_online": True,
+            "battery_soc": 56,
+            "battery_voltage": 46.8,
+            "battery_charge_current": 0.0,
+            "battery_discharge_current": 0.0,
+            "working_state": "Line Mode",
+        }
+        self.app_mod.latest_daily_energy = {"date": "2026-12-29", "kwh": 27.5}
+        self.app_mod.temp_stats.update({"current_c": 29, "min_today_c": 24, "max_today_c": 82, "bus_voltage": 439.0})
+
         r_st = self.client.get("/api/status")
         st = r_st.get_json()
         self.assertIn("economics", st)
+        self.assertIn("engineering", st)
         self.assertIn("notifications", st)
         self.assertIn("est_savings_thb", st["economics"])
         self.assertIn("inverter_rgb_mode", st["economics"])
+
+        eng = st["engineering"]
+        self.assertAlmostEqual(eng["power_quality"]["power_factor"], 0.61, places=2)
+        self.assertEqual(eng["power_quality"]["load_reactive_var"], 205.0)
+        self.assertAlmostEqual(eng["battery_engineering"]["voltage_per_12v_block"], 11.70, places=2)
+        self.assertAlmostEqual(eng["battery_engineering"]["voltage_per_2v_cell"], 1.950, places=3)
+        self.assertEqual(eng["battery_engineering"]["dod_pct"], 44)
+        self.assertAlmostEqual(eng["pv_performance"]["specific_yield_kwh_kwp"], 5.0, places=1)
+        self.assertEqual(eng["thermal_maintenance"]["headroom_to_err02_c"], 66.0)
+        self.assertEqual(eng["asset_metadata"]["plant_id"], "5471981")
+
+        # Verify every DOM ID referenced in dashboard.js exists in templates/index.html
+        import re
+        with open(os.path.join(PROJECT_ROOT, "templates", "index.html"), encoding="utf-8") as fh:
+            html_src = fh.read()
+        with open(os.path.join(PROJECT_ROOT, "static", "js", "dashboard.js"), encoding="utf-8") as fj:
+            js_src = fj.read()
+        html_ids = set(re.findall(r'id="([^"]+)"', html_src))
+        js_ids = set(re.findall(r"(?:\$|setText)\(['\"]([a-zA-Z0-9_-]+)['\"]", js_src))
+        missing = sorted(js_ids - html_ids)
+        self.assertEqual(missing, [], f"DOM IDs referenced in JS but missing in HTML: {missing}")
 
         # Test LINE_CRITICAL_ONLY quota saver + Telegram unlimited routing
         with patch.dict(os.environ, {
