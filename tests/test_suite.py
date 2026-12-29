@@ -261,14 +261,57 @@ class TestFlaskAppAndGuards(unittest.TestCase):
         self.assertEqual(r.status_code, 200)
         html = r.get_data(as_text=True)
         self.assertIn("HELIOS", html)
+        self.assertIn("cockpit-grid", html)
         self.assertIn("topoBusSvg", html)
-        self.assertIn("hw-inverter.webp", html)
+        self.assertIn("hero-hologram-house.webp", html)
+        self.assertIn("battCylLiquid", html)
+        self.assertIn("chartSparkSolar", html)
         self.assertIn("dashboard.css", html)
         self.assertIn("dashboard.js", html)
 
-        for img in ("hw-inverter.webp", "hw-solar.webp", "hw-battery.webp", "hw-grid.webp", "hw-home.webp"):
+        for img in (
+            "hero-hologram-house.webp",
+            "hw-inverter.webp",
+            "hw-solar.webp",
+            "hw-battery.webp",
+            "hw-grid.webp",
+            "hw-home.webp",
+        ):
             with self.client.get(f"/static/img/{img}") as ri:
                 self.assertEqual(ri.status_code, 200, f"Missing static asset {img}")
+
+    def test_open_meteo_weather_and_fallback(self):
+        # Reset weather cache
+        self.app_mod._weather_cache.update({"ts": 0.0, "data": None})
+
+        class FakeResp:
+            ok = True
+
+            def json(self):
+                return {
+                    "current": {
+                        "temperature_2m": 31.4,
+                        "relative_humidity_2m": 62,
+                        "weather_code": 1,
+                        "wind_speed_10m": 8.2,
+                        "shortwave_radiation": 785.6,
+                    }
+                }
+
+        with patch("app.requests.get", return_value=FakeResp()):
+            w = self.app_mod.fetch_local_weather(force=True)
+            self.assertTrue(w["success"])
+            self.assertEqual(w["temp_c"], 31.4)
+            self.assertEqual(w["humidity_pct"], 62)
+            self.assertEqual(w["irradiance_wm2"], 786)
+            self.assertEqual(w["icon_type"], "sun")
+
+        # Offline fallback with empty cache
+        self.app_mod._weather_cache.update({"ts": 0.0, "data": None})
+        with patch("app.requests.get", side_effect=RuntimeError("offline")):
+            w_fail = self.app_mod.fetch_local_weather(force=True)
+            self.assertFalse(w_fail["success"])
+            self.assertIn("location", w_fail)
 
     def test_economics_notifications_and_telegram_router(self):
         # Populate representative live telemetry for engineering KPI calculations
@@ -291,15 +334,31 @@ class TestFlaskAppAndGuards(unittest.TestCase):
         self.app_mod.latest_daily_energy = {"date": "2026-12-29", "kwh": 27.5}
         self.app_mod.temp_stats.update({"current_c": 29, "min_today_c": 24, "max_today_c": 82, "bus_voltage": 439.0})
 
-        r_st = self.client.get("/api/status")
+        fake_weather = {
+            "success": True,
+            "location": "Bangkok, TH",
+            "temp_c": 30.5,
+            "humidity_pct": 64,
+            "wind_kmh": 7.0,
+            "irradiance_wm2": 620,
+            "condition": "Clear",
+            "icon_type": "sun",
+        }
+        with patch("app.fetch_local_weather", return_value=fake_weather):
+            r_st = self.client.get("/api/status")
         st = r_st.get_json()
         self.assertIn("economics", st)
         self.assertIn("engineering", st)
         self.assertIn("notifications", st)
+        self.assertIn("weather", st)
+        self.assertEqual(st["weather"]["irradiance_wm2"], 620)
         self.assertIn("est_savings_thb", st["economics"])
         self.assertIn("inverter_rgb_mode", st["economics"])
 
         eng = st["engineering"]
+        self.assertIn("system_scores", eng)
+        self.assertGreaterEqual(eng["system_scores"]["optimization_score"], 50)
+        self.assertGreaterEqual(eng["system_scores"]["self_sufficiency_pct"], 0)
         self.assertAlmostEqual(eng["power_quality"]["power_factor"], 0.61, places=2)
         self.assertEqual(eng["power_quality"]["load_reactive_var"], 205.0)
         self.assertAlmostEqual(eng["battery_engineering"]["voltage_per_12v_block"], 11.70, places=2)
@@ -316,7 +375,7 @@ class TestFlaskAppAndGuards(unittest.TestCase):
         with open(os.path.join(PROJECT_ROOT, "static", "js", "dashboard.js"), encoding="utf-8") as fj:
             js_src = fj.read()
         html_ids = set(re.findall(r'id="([^"]+)"', html_src))
-        js_ids = set(re.findall(r"(?:\$|setText)\(['\"]([a-zA-Z0-9_-]+)['\"]", js_src))
+        js_ids = set(re.findall(r"(?:\$|setText|setHeroUnit|setHudRing)\(['\"]([a-zA-Z0-9_-]+)['\"]", js_src))
         missing = sorted(js_ids - html_ids)
         self.assertEqual(missing, [], f"DOM IDs referenced in JS but missing in HTML: {missing}")
 
@@ -377,7 +436,8 @@ class TestFlaskAppAndGuards(unittest.TestCase):
         )
         self.app_mod.db.upsert_daily_summary("2026-12-27", solar_kwh=12.5)
 
-        r_st = self.client.get("/api/status")
+        with patch("app.fetch_local_weather", return_value={"success": False, "location": "Bangkok, TH"}):
+            r_st = self.client.get("/api/status")
         self.assertEqual(r_st.status_code, 200)
         st = r_st.get_json()
         self.assertEqual(st["model"], "PowMr POW-HVM6.2M-48V-N")

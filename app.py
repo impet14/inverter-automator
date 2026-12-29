@@ -6,6 +6,7 @@ from datetime import datetime, date
 from collections import deque
 import threading
 import pytz
+import requests
 from flask import Flask, jsonify, request, render_template, Response
 from apscheduler.schedulers.background import BackgroundScheduler
 
@@ -68,6 +69,12 @@ PV_CAPACITY_KWP = float(os.environ.get("PV_CAPACITY_KWP", "5.50"))
 PLANT_INSTALL_DATE = os.environ.get("PLANT_INSTALL_DATE", "2025-06-08").strip() or "2025-06-08"
 LAST_FILTER_CLEAN_DATE = os.environ.get("LAST_FILTER_CLEAN_DATE", "2026-12-27").strip() or "2026-12-27"
 FILTER_CLEAN_INTERVAL_DAYS = int(os.environ.get("FILTER_CLEAN_INTERVAL_DAYS", "30"))
+
+# Free Open-Meteo Weather & Solar Irradiance (W/m²) — $0/mo, zero API key required
+WEATHER_LAT = float(os.environ.get("WEATHER_LAT", "13.7563"))
+WEATHER_LON = float(os.environ.get("WEATHER_LON", "100.5018"))
+WEATHER_LOCATION = os.environ.get("WEATHER_LOCATION", "Bangkok, TH").strip() or "Bangkok, TH"
+_weather_cache = {"ts": 0.0, "data": None}
 
 API_KEY = os.environ.get("API_KEY", "").strip()
 
@@ -529,6 +536,7 @@ def refresh_telemetry_and_monitor(run_guards: bool = True) -> dict:
         "daily_energy": latest_daily_energy,
         "economics": get_energy_economics(),
         "engineering": get_engineering_kpis(),
+        "weather": fetch_local_weather(),
         "notifications": inverter_control.get_notification_status(),
         "warnings": latest_warnings,
     }
@@ -856,6 +864,80 @@ def get_energy_economics():
     }
 
 
+WMO_WEATHER_LABELS = {
+    0: ("Clear", "sun"),
+    1: ("Mainly Clear", "sun"),
+    2: ("Partly Cloudy", "cloud"),
+    3: ("Overcast", "cloud"),
+    45: ("Fog", "cloud"),
+    48: ("Fog", "cloud"),
+    51: ("Light Drizzle", "rain"),
+    53: ("Drizzle", "rain"),
+    61: ("Light Rain", "rain"),
+    63: ("Rain", "rain"),
+    65: ("Heavy Rain", "rain"),
+    80: ("Showers", "rain"),
+    81: ("Rain Showers", "rain"),
+    95: ("Thunderstorm", "rain"),
+}
+
+
+def fetch_local_weather(force: bool = False) -> dict:
+    """
+    Fetches live local ambient temperature, humidity, wind, and solar irradiance (W/m²)
+    from Open-Meteo ($0/month, zero API key required), cached for 15 minutes.
+    """
+    now_ts = time.time()
+    with state_lock:
+        if not force and _weather_cache["data"] and (now_ts - _weather_cache["ts"] < 900):
+            return _weather_cache["data"]
+
+    fallback = {
+        "success": False,
+        "location": WEATHER_LOCATION,
+        "temp_c": None,
+        "humidity_pct": None,
+        "wind_kmh": None,
+        "irradiance_wm2": None,
+        "condition": "Syncing",
+        "icon_type": "sun",
+    }
+    try:
+        url = (
+            f"https://api.open-meteo.com/v1/forecast"
+            f"?latitude={WEATHER_LAT}&longitude={WEATHER_LON}"
+            f"&current=temperature_2m,relative_humidity_2m,weather_code,wind_speed_10m,shortwave_radiation"
+            f"&timezone=auto"
+        )
+        r = requests.get(url, timeout=4)
+        if r.ok:
+            cur = (r.json() or {}).get("current") or {}
+            wcode = int(cur.get("weather_code") or 0)
+            cond, ico = WMO_WEATHER_LABELS.get(wcode, ("Clear", "sun"))
+            res = {
+                "success": True,
+                "location": WEATHER_LOCATION,
+                "temp_c": round(float(cur["temperature_2m"]), 1) if cur.get("temperature_2m") is not None else None,
+                "humidity_pct": int(round(float(cur["relative_humidity_2m"]))) if cur.get("relative_humidity_2m") is not None else None,
+                "wind_kmh": round(float(cur["wind_speed_10m"]), 1) if cur.get("wind_speed_10m") is not None else None,
+                "irradiance_wm2": int(round(float(cur["shortwave_radiation"]))) if cur.get("shortwave_radiation") is not None else 0,
+                "condition": cond,
+                "icon_type": ico,
+                "updated_at": datetime.now(TIMEZONE).strftime("%H:%M"),
+            }
+            with state_lock:
+                _weather_cache["ts"] = now_ts
+                _weather_cache["data"] = res
+            return res
+    except Exception as e:
+        logger.debug(f"Open-Meteo weather fetch skipped: {e}")
+
+    with state_lock:
+        if _weather_cache["data"]:
+            return _weather_cache["data"]
+    return fallback
+
+
 def get_engineering_kpis():
     """
     Comprehensive SCADA Engineering Telemetry & Asset Metadata:
@@ -953,7 +1035,33 @@ def get_engineering_kpis():
     except Exception:
         age_days = None
 
+    # 5. Composite System Scores (Self-Sufficiency % & Optimization Health Score 0..100)
+    # Estimate today's load kWh from recorded samples or live load baseline (~7.5 kWh/day typical home)
+    est_daily_load_kwh = max(6.0, round((load_w * 24.0) / 1000.0, 2)) if load_w > 50 else 8.0
+    self_suff_pct = int(round(min(100.0, (today_kwh / max(1.0, est_daily_load_kwh)) * 100.0))) if today_kwh > 0 else (
+        int(round(min(100.0, (avg_daily_kwh / max(1.0, est_daily_load_kwh)) * 100.0))) if avg_daily_kwh > 0 else 0
+    )
+
+    opt_score = 100
+    if cur_t is not None:
+        if float(cur_t) >= TEMP_CRITICAL_C:
+            opt_score -= 22
+        elif float(cur_t) >= TEMP_WARNING_C:
+            opt_score -= 10
+    if soc is not None and int(soc) < 35:
+        opt_score -= 14
+    if days_remaining <= 0:
+        opt_score -= 8
+    if t.get("grid_online") is False:
+        opt_score -= 15
+    opt_score = max(40, min(100, opt_score))
+
     return {
+        "system_scores": {
+            "self_sufficiency_pct": self_suff_pct,
+            "optimization_score": opt_score,
+            "strategy_label": "Grid-Tie Hybrid (HYd) + Billing Gate",
+        },
         "power_quality": {
             "load_active_w": round(load_w, 0),
             "load_apparent_va": round(load_va, 0),
@@ -1140,6 +1248,7 @@ def api_status():
         "daily_energy": latest_daily_energy,
         "economics": get_energy_economics(),
         "engineering": get_engineering_kpis(),
+        "weather": fetch_local_weather(),
         "notifications": inverter_control.get_notification_status(),
         "warnings": latest_warnings,
         "safety_guards": get_guard_config_summary(),
@@ -1175,6 +1284,7 @@ def api_telemetry():
         "daily_energy": latest_daily_energy,
         "economics": get_energy_economics(),
         "engineering": get_engineering_kpis(),
+        "weather": fetch_local_weather(),
         "notifications": inverter_control.get_notification_status(),
         "warnings": latest_warnings,
         "safety_guards": get_guard_config_summary(),
@@ -1369,6 +1479,12 @@ def api_telegram_webhook():
             "Commands: /status, /temp, /today, /solar, /sbu", parse_mode="HTML"
         )
     return jsonify({"ok": True}), 200
+
+
+@app.route('/api/weather')
+def api_weather():
+    force = request.args.get("refresh", "false").lower() in ("true", "1", "yes")
+    return jsonify(fetch_local_weather(force=force))
 
 
 @app.route('/api/logs')

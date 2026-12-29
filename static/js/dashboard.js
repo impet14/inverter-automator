@@ -1,20 +1,12 @@
 /* =========================================================================
-   HELIOS V3 // LUXURY INDUSTRIAL SCADA CONTROLLER
-   Space Grotesk + IBM Plex Mono | Zero UI Emojis | Full Engineering KPIs
+   HELIOS V4 // 3D HOLOGRAPHIC ENERGY COMMAND CENTER CONTROLLER
+   Full-Width Top Nav | 3D Battery Cylinder | 4 Wing Sparklines | Open-Meteo
    ========================================================================= */
 (() => {
   'use strict';
 
   const BOOT = window.APP_BOOT || { timezone: 'Asia/Bangkok', todayDate: '', apiKeyRequired: false };
-
-  const VIEW_TITLES = {
-    overview: 'Microgrid Cockpit',
-    analytics: 'Telemetry Analytics',
-    controls: 'Dispatch & Schedule',
-    hardware: 'Hardware & Modbus Catalog',
-    logs: 'Audit Ledger',
-    health: 'Platform, Asset & Care',
-  };
+  const VALID_VIEWS = new Set(['overview', 'analytics', 'hardware', 'controls', 'health']);
 
   const SUBSYSTEM_IMG = {
     solar: '/static/img/hw-solar.webp',
@@ -52,6 +44,23 @@
   function setText(id, val) {
     const el = $(id);
     if (el) el.textContent = val;
+  }
+
+  function setHeroUnit(id, numStr, unitStr) {
+    const el = $(id);
+    if (!el) return;
+    el.textContent = '';
+    el.appendChild(document.createTextNode(`${numStr} `));
+    const sm = document.createElement('small');
+    sm.textContent = unitStr;
+    el.appendChild(sm);
+  }
+
+  function elWithText(tag, className, text) {
+    const el = document.createElement(tag);
+    if (className) el.className = className;
+    el.textContent = text;
+    return el;
   }
 
   function showToast(msg, type = 'info') {
@@ -109,17 +118,40 @@
     return 'chip-danger';
   }
 
-  function elWithText(tag, className, text) {
-    const el = document.createElement(tag);
-    if (className) el.className = className;
-    el.textContent = text;
-    return el;
+  /* =======================================================================
+     LIVE 1-SECOND DIGITAL CLOCK & THEME
+     ======================================================================= */
+  function startLiveClock() {
+    const tz = BOOT.timezone || 'Asia/Bangkok';
+    const timeFmt = new Intl.DateTimeFormat('en-GB', {
+      timeZone: tz,
+      hour: '2-digit',
+      minute: '2-digit',
+      second: '2-digit',
+      hour12: false,
+    });
+    const dateFmt = new Intl.DateTimeFormat('en-CA', {
+      timeZone: tz,
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit',
+    });
+
+    const tick = () => {
+      try {
+        const now = new Date();
+        setText('liveClockTime', timeFmt.format(now));
+        setText('liveClockDate', dateFmt.format(now));
+      } catch (_e) {
+        const now = new Date();
+        setText('liveClockTime', now.toTimeString().slice(0, 8));
+      }
+    };
+    tick();
+    setInterval(tick, 1000);
   }
 
-  /* =======================================================================
-     THEME, DENSITY & NAVIGATION
-     ======================================================================= */
-  function initThemeAndDensity() {
+  function initTheme() {
     const savedTheme = localStorage.getItem('helios_theme') || 'dark';
     applyTheme(savedTheme);
     const btnTheme = $('btnTheme');
@@ -130,20 +162,12 @@
         applyTheme(next);
         localStorage.setItem('helios_theme', next);
         if (state.historyData) {
+          renderWingSparklines(state.historyData);
           renderOverviewChart(state.historyData);
           renderAnalyticsCharts(state.historyData);
         }
       });
     }
-
-    const savedDensity = localStorage.getItem('helios_density') || 'executive';
-    applyDensity(savedDensity);
-    document.querySelectorAll('.seg-btn[data-density]').forEach((b) => {
-      b.addEventListener('click', () => {
-        applyDensity(b.dataset.density);
-        localStorage.setItem('helios_density', b.dataset.density);
-      });
-    });
   }
 
   function applyTheme(theme) {
@@ -155,66 +179,48 @@
     }
   }
 
-  function applyDensity(density) {
-    document.documentElement.setAttribute('data-density', density);
-    document.querySelectorAll('.seg-btn[data-density]').forEach((b) => {
-      b.classList.toggle('active', b.dataset.density === density);
-    });
-  }
-
   function getChartColors() {
     const isLight = document.documentElement.getAttribute('data-theme') === 'light';
     return {
-      grid: isLight ? 'rgba(12, 14, 18, 0.08)' : 'rgba(255, 255, 255, 0.065)',
-      text: isLight ? '#4b4f58' : '#8e939e',
+      grid: isLight ? 'rgba(14, 116, 144, 0.1)' : 'rgba(125, 211, 252, 0.08)',
+      text: isLight ? '#4b637f' : '#7d9cbe',
     };
   }
 
+  /* =======================================================================
+     TOP BAR NAVIGATION
+     ======================================================================= */
   function switchView(viewName) {
-    if (!VIEW_TITLES[viewName]) return;
+    if (!VALID_VIEWS.has(viewName)) return;
     state.activeView = viewName;
 
-    document.querySelectorAll('.nav-item').forEach((b) => {
+    document.querySelectorAll('.tnav-item').forEach((b) => {
       b.classList.toggle('active', b.dataset.view === viewName);
     });
     document.querySelectorAll('.view').forEach((v) => {
       v.classList.toggle('active', v.id === `view-${viewName}`);
     });
-    setText('pageTitle', VIEW_TITLES[viewName]);
-    closeMobileSidebar();
 
     if (viewName === 'analytics') {
       loadHistory(state.historyDate, false);
     } else if (viewName === 'hardware') {
       if (!state.hardwareData) loadHardware();
       if (!state.controlsData) loadControls();
-    } else if (viewName === 'logs') {
+    } else if (viewName === 'health') {
       loadLogs();
     }
   }
 
-  function closeMobileSidebar() {
-    const sb = $('sidebar');
-    const bd = $('sidebarBackdrop');
-    if (sb) sb.classList.remove('open');
-    if (bd) bd.classList.remove('open');
-  }
-
   function initNavigation() {
-    document.querySelectorAll('.nav-item').forEach((btn) => {
+    document.querySelectorAll('.tnav-item').forEach((btn) => {
       btn.addEventListener('click', () => switchView(btn.dataset.view));
     });
-    document.querySelectorAll('[data-goto]').forEach((btn) => {
-      btn.addEventListener('click', () => switchView(btn.dataset.goto));
-    });
-
-    if ($('menuToggle')) {
-      $('menuToggle').addEventListener('click', () => {
-        $('sidebar').classList.toggle('open');
-        $('sidebarBackdrop').classList.toggle('open');
+    document.querySelectorAll('[data-goto]').forEach((el) => {
+      el.addEventListener('click', (e) => {
+        if (e.target.closest('button') && e.target.closest('button') !== el) return;
+        switchView(el.dataset.goto);
       });
-    }
-    if ($('sidebarBackdrop')) $('sidebarBackdrop').addEventListener('click', closeMobileSidebar);
+    });
   }
 
   /* =======================================================================
@@ -241,7 +247,7 @@
         kicker: '01 // PHOTOVOLTAIC SUBSYSTEM',
         title: 'Monocrystalline PV Array',
         rows: [
-          ['Live PV Power', `${fmtNum(t.pv_power)} W`],
+          ['Live PV Power', `${fmtNum(t.pv_power)} W (${fmtNum((t.pv_power || 0) / 1000, 2)} kW)`],
           ['PV String Voltage / Current', `${fmtNum(t.pv_voltage, 1)} V / ${fmtNum(pv.pv_current_a, 1)} A`],
           ['Installed Array Rating', `${fmtNum(pv.installed_kwp, 2)} kWp (6.5kW Max)`],
           ['Today Yield / Specific Yield', `${fmtNum(energy.kwh ?? 0, 2)} kWh (${fmtNum(pv.specific_yield_kwh_kwp, 2)} PSH)`],
@@ -306,7 +312,10 @@
     setText('drawerKicker', cfg.kicker);
     setText('drawerTitle', cfg.title);
     const img = $('drawerImg');
-    if (img) { img.src = SUBSYSTEM_IMG[sub] || ''; img.alt = cfg.title; }
+    if (img) {
+      img.src = SUBSYSTEM_IMG[sub] || '';
+      img.alt = cfg.title;
+    }
 
     const box = $('drawerMetrics');
     if (box) {
@@ -326,13 +335,15 @@
   }
 
   function closeSubsystemDrawer() {
-    $('drawerBackdrop').classList.add('hidden');
-    $('inspectDrawer').classList.remove('open');
-    $('inspectDrawer').setAttribute('aria-hidden', 'true');
+    if ($('drawerBackdrop')) $('drawerBackdrop').classList.add('hidden');
+    if ($('inspectDrawer')) {
+      $('inspectDrawer').classList.remove('open');
+      $('inspectDrawer').setAttribute('aria-hidden', 'true');
+    }
   }
 
   /* =======================================================================
-     LOAD & RENDER STATUS, MONOLITH COCKPIT, GEL BANK & SWISS TELEMETRY
+     LOAD & RENDER STATUS — HOLOGRAPHIC COCKPIT, 3D BATTERY, WEATHER & RINGS
      ======================================================================= */
   async function loadStatus() {
     try {
@@ -342,6 +353,29 @@
     } catch (err) {
       showToast(`Status fetch failed: ${err.message}`, 'error');
     }
+  }
+
+  function renderWeather(w) {
+    if (!w) return;
+    const icoType = w.icon_type || 'sun';
+    const icoEl = $('weatherIconSvg');
+    if (icoEl) {
+      const use = icoEl.querySelector('use');
+      const map = { sun: '#ico-sun', cloud: '#ico-cloud', rain: '#ico-rain' };
+      if (use) use.setAttribute('href', map[icoType] || '#ico-sun');
+    }
+    setText('weatherTemp', w.temp_c != null ? `${fmtNum(w.temp_c, 1)}°C` : '--°C');
+    setText('weatherIrr', w.irradiance_wm2 != null ? `${fmtNum(w.irradiance_wm2, 0)} W/m²` : '-- W/m²');
+    const loc = (w.location || 'Bangkok, TH').split(',')[0];
+    const rh = w.humidity_pct != null ? `${w.humidity_pct}% RH` : '--% RH';
+    setText('weatherSub', `${loc} • ${w.condition || 'Clear'} • ${rh}`);
+  }
+
+  function setHudRing(arcId, pct) {
+    const arc = $(arcId);
+    if (!arc) return;
+    const clamped = Math.max(0, Math.min(100, Number(pct || 0)));
+    arc.setAttribute('stroke-dashoffset', String((100 - clamped).toFixed(1)));
   }
 
   function renderStatus(d) {
@@ -355,33 +389,21 @@
     const be = eng.battery_engineering || {};
     const pv = eng.pv_performance || {};
     const tm = eng.thermal_maintenance || {};
-    const notif = d.notifications || {};
+    const scores = eng.system_scores || {};
     const warn = d.warnings || {};
     const mode = d.inverter_mode || {};
     const bg = d.billing_gate || {};
     const db = d.database || {};
-    const dev = d.device || {};
-
-    // Topbar & Sidebar
-    setText('liveClock', d.current_time_local || '--');
-    setText('deviceSnPill', `SN ${dev.sn || '--'}`);
-    setText('sideUptime', d.uptime || '--');
-    setText('sideDbEngine', db.engine === 'postgresql' ? 'SUPABASE PG' : 'SQLITE');
-    setText('sideNotifyCh', notif.telegram_configured ? 'TELEGRAM' : (notif.line_configured ? 'LINE' : 'NONE'));
-
-    const liveBadge = $('badgeLive');
-    if (liveBadge) {
-      liveBadge.className = `status-tag ${d.scheduler_thread_alive ? 'tag-ok' : ''}`;
-      setText('badgeLiveText', d.scheduler_thread_alive ? '24/7 LIVE' : 'CHECK');
-    }
-    setText('badgeModeTop', `${mode.mode || '--'} • ${bg.billing_period_active ? 'BILLING' : 'STD'}`);
-
-    // Thermal Banner
-    const banner = $('thermalBanner');
-    const navDot = $('navConcernDot');
     const curTemp = temp.current_c;
     const warnT = temp.warning_threshold_c || 75;
     const critT = temp.critical_threshold_c || 85;
+
+    // 0. Open-Meteo Weather Widget
+    renderWeather(d.weather);
+
+    // 1. Thermal Advisory Ribbon & Nav Dot
+    const banner = $('thermalBanner');
+    const navDot = $('navConcernDot');
     if (banner && curTemp != null && curTemp >= warnT) {
       banner.classList.remove('hidden');
       const isCrit = curTemp >= critT;
@@ -402,114 +424,108 @@
       if (navDot) navDot.classList.toggle('hidden', (warn.count || 0) === 0 && tm.filter_status !== 'OVERDUE');
     }
 
-    // 1. CAD Blueprint Hardware Stage & Proportional Allocation Bar
-    renderTopology(t, temp, energy, econ, eng, warn, mode);
+    // 2. Left Wing — Solar Generation & 3D Battery Cylinder
+    const pvW = Number(t.pv_power || 0);
+    setHeroUnit('cardSolarKw', t.pv_power != null ? fmtNum(pvW / 1000, 2) : '--', 'kW');
+    setText('cardSolarVolt', `${fmtNum(t.pv_voltage, 1)} V • ${fmtNum(pv.pv_current_a, 1)} A`);
+    setText('cardSolarToday', `${fmtNum(econ.solar_kwh ?? energy.kwh ?? 0, 2)} kWh`);
+    setText('cardSolarMonth', `${fmtNum(pv.projected_monthly_kwh ?? 0, 0)} kWh`);
 
-    // 2. Swiss 4-Channel Instrument Column
-    // CH-01: Yield & Financial Ledger
-    setText('instSpecYield', `${fmtNum(pv.specific_yield_kwh_kwp ?? 0, 2)} kWh/kWp`);
-    setText('impSolarKwh', `${fmtNum(econ.solar_kwh ?? energy.kwh ?? 0, 2)} kWh`);
-    setText('impSavingsThb', `฿${fmtNum(econ.est_savings_thb ?? 0, 2)}`);
-    setText('instProjMonth', `~฿${fmtNum(pv.projected_monthly_thb ?? 0)} / mo (${fmtNum(pv.avg_daily_kwh ?? 0, 1)} kWh/d)`);
-    setText('instProjAnnual', `~฿${fmtNum(pv.projected_annual_thb ?? 0)}/yr • ${fmtNum(econ.co2_avoided_kg ?? 0, 1)} kg CO2`);
+    const soc = Math.max(0, Math.min(100, Number(t.battery_soc ?? 0)));
+    setText('cardBattSoc', t.battery_soc != null ? `${soc}%` : '--%');
+    const bp = Number(be.battery_power_w || 0);
+    setText('cardBattPower', bp > 10 ? `+${fmtNum(bp)} W CHG` : bp < -10 ? `${fmtNum(bp)} W DIS` : '0 W IDLE');
+    setText('cardBattTemp', curTemp != null ? `${fmtNum(curTemp, 0)} °C` : '-- °C');
+    setText('cardBattVolt', t.battery_voltage != null ? `${fmtNum(t.battery_voltage, 1)} V` : '-- V');
+    setText('cardBattBlockV', be.voltage_per_12v_block != null ? `${fmtNum(be.voltage_per_12v_block, 2)} V/blk` : '-- V/blk');
+    setText('cardBattHealth', be.gel_health_state || '--');
+    setText('cardBattAuton', econ.est_autonomy_hours != null ? `${fmtNum(econ.est_autonomy_hours, 1)} hrs` : '-- hrs');
 
-    // CH-02: Thermal Vernier Scale & Anti-Dust Care
-    setText('gTempNum', curTemp != null ? `${fmtNum(curTemp, 0)}°C` : '--°C');
-    setText('instHeadroom', tm.headroom_to_err02_c != null ? `+${fmtNum(tm.headroom_to_err02_c, 0)}°C to ERR02` : '--');
-    setText('gTempMinMax', temp.min_today_c != null ? `${fmtNum(temp.min_today_c, 0)}° – ${fmtNum(temp.max_today_c, 0)}°C` : '--');
-    setText('instFilterCare', `${tm.filter_days_remaining ?? '--'}d left [${tm.filter_status || '--'}]`);
-
-    const band = temp.band || 'unknown';
-    const gTempTag = $('gTempTag');
-    const bandLabel = { cool: 'NOMINAL', warm: 'WARM', warning: 'WARN ≥75°', critical: 'REDLINE ≥85°', unknown: 'PENDING' };
-    if (gTempTag) {
-      gTempTag.textContent = bandLabel[band] || 'PENDING';
-      gTempTag.className = `tag-mono ${band === 'critical' ? 'c-danger' : band === 'warning' ? 'c-warn' : band === 'cool' ? 'c-batt' : 'c-pv'}`;
-    }
-    const needle = $('vernierNeedle');
-    if (needle && curTemp != null) {
-      const pct = Math.max(0, Math.min(100, ((Number(curTemp) - 20) / 80) * 100));
-      needle.style.left = `${pct}%`;
+    const cyl = $('battCylLiquid');
+    if (cyl) {
+      cyl.style.height = `${Math.max(6, soc)}%`;
+      cyl.classList.toggle('level-crit', soc > 0 && soc < 20);
+      cyl.classList.toggle('level-warn', soc >= 20 && soc < 35);
     }
 
-    // CH-03: AC Power Quality
-    setText('instPfTag', pq.power_factor != null ? `PF ${fmtNum(pq.power_factor, 2)}` : 'PF --');
-    setText('pqActiveW', `${fmtNum(pq.load_active_w)} W`);
-    setText('pqApparentVa', `${fmtNum(pq.load_apparent_va)} VA`);
-    setText('pqReactiveVar', `${fmtNum(pq.load_reactive_var)} VAR`);
-    setText('pqOutAmp', `${fmtNum(pq.ac_output_current_a, 1)} A`);
-    const vDev = pq.grid_voltage_deviation_v;
-    const vDevStr = vDev != null ? `${vDev >= 0 ? '+' : ''}${fmtNum(vDev, 1)}V` : '--V';
-    setText('pqGridDev', `${vDevStr} • ${fmtNum(t.grid_frequency, 1)} Hz`);
+    // 3. Right Wing — Consumption & Grid Interaction
+    const loadW = Number(t.load_power || 0);
+    setHeroUnit('cardLoadKw', t.load_power != null ? fmtNum(loadW / 1000, 2) : '--', 'kW');
+    setText('cardLoadPct', `${fmtNum(pq.inverter_utilization_pct ?? t.load_percent, 1)}% Cap`);
+    setText('cardLoadVa', `${fmtNum(pq.load_apparent_va ?? t.load_apparent_power)} VA`);
+    setText('cardLoadPf', `PF ${fmtNum(pq.power_factor, 2)}`);
 
-    // CH-04: Next Dispatch
-    setText('instBillingTag', bg.billing_period_active ? `BILLING D${bg.current_day}` : `STD D${bg.current_day || '--'}`);
+    const gridOnline = t.grid_online === true;
+    const expW = Number(t.est_grid_export_w || econ.est_grid_export_w || 0);
+    const expA = Number(t.est_grid_export_a || econ.est_grid_export_a || 0);
+    if (gridOnline && expW > 100) {
+      setHeroUnit('cardGridHero', `~${fmtNum(expW / 1000, 2)}`, 'kW EXP');
+      setText('cardGridState', `Grid-Tie Feed-in (~${fmtNum(expA, 1)} A) • HYd`);
+    } else if (gridOnline) {
+      setHeroUnit('cardGridHero', fmtNum(t.grid_voltage, 1), 'V AC');
+      setText('cardGridState', `Utility Mains Online • Mode #4 ${econ.grid_tie_mode || 'HYd'}`);
+    } else {
+      setText('cardGridHero', t.grid_online === false ? 'OFFLINE' : '--');
+      setText('cardGridState', t.grid_online === false ? 'Grid Outage • Off-Grid Backup' : 'Utility Mains • Mode #4 HYd');
+    }
+    setText('cardGridVolt', `${fmtNum(t.grid_voltage, 1)} V • ${fmtNum(t.grid_frequency, 1)} Hz`);
+    setText('cardGridLimit', econ.grid_tie_current_a || '18–22 A');
+
+    // 4. Center Stage — 3D Hologram Conduits, Pins & Core Pill
+    renderHologramStage(t, temp, econ, eng, warn, mode);
+
+    // 5. Lower Row — Thermal & Guard Ring + System Summary Donut
+    const optScore = scores.optimization_score ?? 85;
+    setHudRing('ringOptArc', optScore);
+    setText('ringOptNum', String(optScore));
+    setText('botTempNow', curTemp != null ? `${fmtNum(curTemp, 0)}°C (Peak ${fmtNum(temp.max_today_c ?? curTemp, 0)}°C)` : '--°C');
+    setText('botHeadroom', tm.headroom_to_err02_c != null ? `+${fmtNum(tm.headroom_to_err02_c, 0)}°C to 95°C` : '--');
     const nextSolar = d.next_solar_run || {};
     const nextSbu = (d.next_scheduled_runs || {}).job_set_sbu || {};
-    setText('instNextSolar', nextSolar.time_until ? `${nextSolar.next_run.slice(11, 16)} (${nextSolar.time_until})` : '--');
-    setText('instNextSbu', nextSbu.time_until ? `${nextSbu.next_run.slice(11, 16)} (${nextSbu.time_until})` : '--');
-    setText('impAutonomy', econ.est_autonomy_hours != null ? `${fmtNum(econ.est_autonomy_hours, 1)} hrs` : '-- hrs');
+    const nextEvt = nextSolar.next_run && nextSbu.next_run
+      ? (nextSolar.next_run < nextSbu.next_run ? `SOLAR ${nextSolar.next_run.slice(11, 16)} (${nextSolar.time_until})` : `SBU ${nextSbu.next_run.slice(11, 16)} (${nextSbu.time_until})`)
+      : (nextSolar.time_until ? `SOLAR ${nextSolar.time_until}` : '--');
+    setText('botNextSwitch', nextEvt);
 
-    // 3. BESS-04: 4×12V 200Ah GEL Bank Visualizer
-    renderGelVisualizer(t, be, econ);
+    const gChip = $('guardStatusChip');
+    if (gChip) {
+      if (temp.band === 'critical') {
+        gChip.textContent = 'CRITICAL';
+        gChip.className = 'hud-pill pill-danger';
+      } else if (temp.band === 'warning') {
+        gChip.textContent = 'THERMAL WARN';
+        gChip.className = 'hud-pill pill-amber';
+      } else {
+        gChip.textContent = 'GUARD ACTIVE';
+        gChip.className = 'hud-pill pill-emerald';
+      }
+    }
 
-    // 4. Engineer LCD Mimic
-    setText('lcdRgbTag', `RGB LED: ${(econ.inverter_rgb_label || 'Standby').toUpperCase()}`);
-    setText('lcdGrid', `${fmtNum(t.grid_voltage, 1)} V / ${fmtNum(t.grid_frequency, 1)} Hz`);
-    setText('lcdPv', `${fmtNum(t.pv_voltage, 1)} V / ${fmtNum(t.pv_power)} W`);
-    setText('lcdBatt', `${fmtNum(t.battery_voltage, 1)} V / ${t.battery_soc ?? '--'}%`);
-    setText('lcdOut', `${fmtNum(t.output_voltage, 1)} V / ${fmtNum(t.load_power)} W`);
-    setText('lcdBus', temp.bus_voltage != null ? `${fmtNum(temp.bus_voltage, 0)} V DC` : '-- V DC');
-    setText('lcdTemp', curTemp != null ? `${fmtNum(curTemp, 0)} °C` : '-- °C');
+    const suffPct = scores.self_sufficiency_pct ?? 0;
+    setHudRing('ringSuffArc', suffPct);
+    setText('ringSuffNum', `${suffPct}%`);
+    setText('sumSpecYield', `${fmtNum(pv.specific_yield_kwh_kwp ?? 0, 2)} PSH`);
+    setText('sumTodayKwh', `${fmtNum(econ.solar_kwh ?? energy.kwh ?? 0, 2)} kWh`);
+    setText('sumSavedThb', `฿${fmtNum(econ.est_savings_thb ?? 0, 2)}`);
+    setText('sumProjMonth', `~฿${fmtNum(pv.projected_monthly_thb ?? 0)}`);
+    setText('sumProjYear', `~฿${fmtNum(pv.projected_annual_thb ?? 0)}`);
 
-    // 5. Lower Events, Controls & Health
-    renderOverviewEvents(d.recent_activities || []);
+    // 6. Edge-to-Edge Impact Footer Strip
+    setText('footCo2', `${fmtNum(econ.co2_avoided_kg ?? 0, 1)} kg`);
+    setText('footTrees', `~${fmtNum(pv.annual_trees_equivalent ?? 0, 1)} / yr`);
+    setText('footMode', `${mode.mode || '--'} • ${bg.billing_period_active ? 'BILLING' : 'STD'}`);
+    setText('footFilter', `${tm.filter_days_remaining ?? '--'}d left`);
+    setText('footDb', `${fmtNum(db.telemetry_rows ?? 0)} rows (${db.engine === 'postgresql' ? 'PG' : 'SQL'})`);
+    setText('footAlerts', `${warn.count || 0} Active`);
+
+    // 7. Deep Views (Automation & Platform Health)
     renderControlsView(d);
     renderHealthView(d);
   }
 
-  function renderGelVisualizer(t, be, econ) {
-    const soc = Math.max(0, Math.min(100, Number(t.battery_soc || 0)));
-    const battV = t.battery_voltage;
-    const blkV = be.voltage_per_12v_block;
-    const cellV = be.voltage_per_2v_cell;
-
-    setText('gelHealthBadge', (be.gel_health_state || 'PENDING').toUpperCase());
-    setText('gelCrateBadge', `${fmtNum(be.c_rate ?? 0, 3)}C`);
-
-    ['gelFill1', 'gelFill2', 'gelFill3', 'gelFill4'].forEach((id) => {
-      const el = $(id);
-      if (el) el.style.height = `${soc}%`;
-    });
-    document.querySelectorAll('[data-gel-block]').forEach((el) => {
-      el.textContent = blkV != null ? `${fmtNum(blkV, 2)} V` : '-- V';
-    });
-    document.querySelectorAll('[data-gel-cell]').forEach((el) => {
-      el.textContent = cellV != null ? `${fmtNum(cellV, 2)} V/c` : '-- V/c';
-    });
-
-    setText('gelTermV', battV != null ? `${fmtNum(battV, 1)} V DC` : '-- V DC');
-    setText('gelBlockV', blkV != null ? `${fmtNum(blkV, 2)} V / 12V` : '-- V');
-    setText('gelCellV', cellV != null ? `${fmtNum(cellV, 3)} V / 2V` : '-- V');
-    setText('gelDod', be.dod_pct != null ? `${be.dod_pct}% DoD (${soc}% SOC)` : '--%');
-    setText('gelUsable', be.usable_kwh_to_guard != null ? `${fmtNum(be.usable_kwh_to_guard, 2)} kWh (${fmtNum(econ.est_autonomy_hours, 1)}h)` : '-- kWh');
-    const bp = Number(be.battery_power_w || 0);
-    setText('gelFlowW', bp > 10 ? `+${fmtNum(bp)} W (CHG)` : bp < -10 ? `${fmtNum(bp)} W (DIS)` : '0 W (STANDBY)');
-    setText('gelNowSummary', `Bank: ${fmtNum(battV, 1)} V • DoD: ${be.dod_pct ?? '--'}% • Reserve: ${fmtNum(be.usable_kwh_to_guard, 2)} kWh`);
-
-    // Position voltage envelope marker along 40.0V .. 58.0V (span = 18.0V)
-    const vr = $('vrMarker');
-    if (vr && battV != null) {
-      const pct = Math.max(0, Math.min(100, ((Number(battV) - 40.0) / 18.0) * 100));
-      vr.style.left = `${pct.toFixed(1)}%`;
-    }
-  }
-
-  function renderTopology(t, temp, energy, econ, eng, warn, mode) {
+  function renderHologramStage(t, temp, econ, eng, warn, mode) {
     const pq = eng.power_quality || {};
-    const be = eng.battery_engineering || {};
     const pv = eng.pv_performance || {};
-
     const pvW = Number(t.pv_power || 0);
     const loadW = Number(t.load_power || 0);
     const chgA = Number(t.battery_charge_current || 0);
@@ -517,130 +533,90 @@
     const battV = Number(t.battery_voltage || 0);
     const soc = Number(t.battery_soc || 0);
     const gridOnline = t.grid_online === true;
-
-    setText('nodePvWatts', t.pv_power != null ? `${fmtNum(pvW)} W` : '-- W');
-    setText('nodePvSub', `${fmtNum(t.pv_voltage, 1)} V • ${fmtNum(pv.pv_current_a, 1)} A`);
-    setText('nodePvToday', `YIELD ${fmtNum(energy.kwh ?? 0, 2)} kWh`);
-
-    setText('nodeGridStatus', gridOnline ? 'ONLINE' : (t.grid_online === false ? 'OFFLINE' : '--'));
-    setText('nodeGridSub', `${fmtNum(t.grid_voltage, 1)} V • ${fmtNum(t.grid_frequency, 1)} Hz`);
-    setText('nodeGridWarn', `TIE ${econ.grid_tie_mode || 'HYd'} • ${warn.count || 0} WARN`);
-
-    setText('nodeLoadWatts', t.load_power != null ? `${fmtNum(loadW)} W` : '-- W');
-    setText('nodeLoadSub', `${fmtNum(t.load_apparent_power)} VA • ${t.load_percent ?? '--'}%`);
-    setText('nodeOutVolt', `PF ${fmtNum(pq.power_factor, 2)} • ${fmtNum(pq.ac_output_current_a, 1)} A`);
-
-    setText('nodeBattSoc', t.battery_soc != null ? `${soc}%` : '--%');
-    setText('nodeBattSub', `${fmtNum(battV, 1)} V • ${fmtNum(be.voltage_per_12v_block, 2)} V/blk`);
-    const bBar = $('nodeBattBar');
-    if (bBar) bBar.style.width = `${Math.max(0, Math.min(100, soc))}%`;
-
-    // Center PowMr Hub + RGB Halo
-    const hub = $('hubInverterBtn');
-    const rgbMode = econ.inverter_rgb_mode || 'standby';
-    if (hub) hub.className = `hw-core rgb-${rgbMode}`;
-    setText('hubModeVal', mode.mode || '--');
-    setText('hubRgbPill', rgbMode.toUpperCase());
-    setText('hubWorkState', t.working_state || 'Standby');
-    setText('hubTempVal', temp.current_c != null ? `${fmtNum(temp.current_c, 0)}°C` : '--°C');
-    setText('hubBusVal', temp.bus_voltage != null ? `${fmtNum(temp.bus_voltage, 0)}V` : '--V');
-
-    const tChip = $('hubTempChip');
-    if (tChip) {
-      const b = temp.band;
-      tChip.className = `core-chip ${b === 'critical' ? 'temp-crit' : b === 'warning' ? 'temp-warn' : b === 'cool' ? 'temp-cool' : ''}`;
-    }
-
-    // Animated CAD Busbars
-    const pPv = $('pathPvToInv');
-    const pGrid = $('pathGridToInv');
-    const pLoad = $('pathInvToLoad');
-    const pBatt = $('pathInvToBatt');
-
-    if (pPv) {
-      pPv.setAttribute('class', `cad-flow flow-pv ${pvW > 15 ? '' : 'idle'}`);
-      pPv.style.animationDuration = pvW > 2500 ? '0.65s' : pvW > 800 ? '0.95s' : '1.4s';
-    }
-    setText('lblFlowPv', `${fmtNum(pvW)} W`);
-
-    const workLower = String(t.working_state || '').toLowerCase();
     const expW = Number(t.est_grid_export_w || econ.est_grid_export_w || 0);
-    const expA = Number(t.est_grid_export_a || econ.est_grid_export_a || 0);
-    const gridActive = gridOnline && (workLower.includes('line') || (pvW < loadW && disA < 0.5));
-    if (pGrid) {
-      if (gridOnline && expW > 100) {
-        pGrid.setAttribute('class', 'cad-flow flow-export reverse');
-        pGrid.style.animationDuration = expW > 2500 ? '0.7s' : '1.1s';
-        setText('lblFlowGrid', `EXP ~${fmtNum(expW)} W`);
-        setText('nodeGridStatus', `EXP ~${fmtNum(expW / 1000, 1)}kW`);
-        setText('nodeGridWarn', `FEED-IN ~${fmtNum(expA, 1)}A`);
-      } else {
-        pGrid.setAttribute('class', `cad-flow flow-grid ${gridActive ? '' : 'idle'}`);
-        setText('lblFlowGrid', gridOnline ? `${fmtNum(t.grid_voltage, 0)} V` : 'OFFLINE');
+
+    // System Status Badge
+    const sysEl = $('heroSysStatus');
+    if (sysEl) {
+      sysEl.textContent = '';
+      const dot = document.createElement('i');
+      dot.className = 'st-dot';
+      sysEl.appendChild(dot);
+      let label = ' Optimal';
+      let color = '#34d399';
+      if (temp.band === 'critical' || (warn.count || 0) > 0) {
+        label = temp.band === 'critical' ? ' Thermal Alert' : ` ${warn.count} Warning`;
+        color = '#f43f5e';
+      } else if (temp.band === 'warning' || t.grid_online === false) {
+        label = t.grid_online === false ? ' Off-Grid Backup' : ' Elevated Temp';
+        color = '#f59e0b';
       }
+      sysEl.style.color = color;
+      sysEl.appendChild(document.createTextNode(label));
     }
 
-    if (pLoad) {
-      pLoad.setAttribute('class', `cad-flow flow-load ${loadW > 10 ? '' : 'idle'}`);
-      pLoad.style.animationDuration = loadW > 1500 ? '0.7s' : '1.2s';
-    }
-    setText('lblFlowLoad', `${fmtNum(loadW)} W`);
+    // 4 Floating Glass Callout Pins
+    setText('nodePvWatts', t.pv_power != null ? `${fmtNum(pvW / 1000, 2)} kW` : '-- kW');
+    setText('nodePvSub', `${fmtNum(t.pv_voltage, 0)} V • ${fmtNum(pv.pv_current_a, 1)} A`);
 
     const chgW = Math.round(chgA * battV);
     const disW = Math.round(disA * battV);
+    setText('nodeBattSoc', t.battery_soc != null ? `${soc}%` : '--%');
+    const battStateTxt = chgA > 0.5 ? `+${fmtNum(chgW)}W` : disA > 0.5 ? `-${fmtNum(disW)}W` : 'IDLE';
+    setText('nodeBattSub', `${fmtNum(battV, 1)} V • ${battStateTxt}`);
+
+    setText('nodeLoadWatts', t.load_power != null ? `${fmtNum(loadW / 1000, 2)} kW` : '-- kW');
+    setText('nodeLoadSub', `${fmtNum(pq.load_apparent_va ?? t.load_apparent_power)} VA • PF ${fmtNum(pq.power_factor, 2)}`);
+
+    if (gridOnline && expW > 100) {
+      setText('nodeGridStatus', `EXP ${fmtNum(expW / 1000, 2)}kW`);
+    } else {
+      setText('nodeGridStatus', gridOnline ? 'ONLINE' : (t.grid_online === false ? 'OFFLINE' : '--'));
+    }
+    setText('nodeGridSub', `${fmtNum(t.grid_voltage, 1)} V • ${fmtNum(t.grid_frequency, 1)} Hz`);
+
+    // Center PowMr Core Pill + Authentic RGB LED Dot
+    const hub = $('hubInverterBtn');
+    const rgbMode = econ.inverter_rgb_mode || 'standby';
+    if (hub) hub.className = `core-hud-pill rgb-${rgbMode}`;
+    setText('hubModeVal', mode.mode || '--');
+    setText('hubTempVal', temp.current_c != null ? `${fmtNum(temp.current_c, 0)}°C` : '--°C');
+    setText('hubBusVal', temp.bus_voltage != null ? `BUS ${fmtNum(temp.bus_voltage, 0)}V` : 'BUS --V');
+    setText('hubWorkState', t.working_state || 'Standby');
+
+    // Luminous Animated SVG Conduits
+    const pPv = $('pathPvToInv');
+    const pBatt = $('pathInvToBatt');
+    const pLoad = $('pathInvToLoad');
+    const pGrid = $('pathGridToInv');
+
+    if (pPv) {
+      pPv.setAttribute('class', `holo-flow flow-pv ${pvW > 15 ? '' : 'idle'}`);
+      pPv.style.animationDuration = pvW > 2500 ? '0.65s' : pvW > 800 ? '0.95s' : '1.4s';
+    }
     if (pBatt) {
-      if (chgA > 0.5) {
-        pBatt.setAttribute('class', 'cad-flow flow-batt');
-        setText('lblFlowBatt', `+${fmtNum(chgW)} W`);
-      } else if (disA > 0.5) {
-        pBatt.setAttribute('class', 'cad-flow flow-batt reverse');
-        setText('lblFlowBatt', `-${fmtNum(disW)} W`);
+      if (chgA > 0.5) pBatt.setAttribute('class', 'holo-flow flow-batt');
+      else if (disA > 0.5) pBatt.setAttribute('class', 'holo-flow flow-batt reverse');
+      else pBatt.setAttribute('class', 'holo-flow flow-batt idle');
+    }
+    if (pLoad) {
+      pLoad.setAttribute('class', `holo-flow flow-load ${loadW > 10 ? '' : 'idle'}`);
+      pLoad.style.animationDuration = loadW > 1500 ? '0.7s' : '1.2s';
+    }
+    if (pGrid) {
+      const workLower = String(t.working_state || '').toLowerCase();
+      const gridActive = gridOnline && (workLower.includes('line') || (pvW < loadW && disA < 0.5));
+      if (gridOnline && expW > 100) {
+        pGrid.setAttribute('class', 'holo-flow flow-export reverse');
+        pGrid.style.animationDuration = expW > 2500 ? '0.7s' : '1.1s';
       } else {
-        pBatt.setAttribute('class', 'cad-flow flow-batt idle');
-        setText('lblFlowBatt', 'IDLE');
+        pGrid.setAttribute('class', `holo-flow flow-grid ${gridActive ? '' : 'idle'}`);
       }
     }
-
-    // Proportional Power Allocation Bar (Load vs Battery Charge vs Grid Export)
-    const totalOut = Math.max(1, loadW + chgW + expW);
-    const pL = Math.round((loadW / totalOut) * 100);
-    const pB = Math.round((chgW / totalOut) * 100);
-    const pE = Math.max(0, 100 - pL - pB);
-    if ($('balSegLoad')) $('balSegLoad').style.width = `${pL}%`;
-    if ($('balSegBatt')) $('balSegBatt').style.width = `${pB}%`;
-    if ($('balSegExport')) $('balSegExport').style.width = `${pE}%`;
-    setText('balanceSummaryTxt', `Load ${fmtNum(loadW)}W (${pL}%) • Batt Chg ${fmtNum(chgW)}W (${pB}%) • Grid Export ~${fmtNum(expW)}W (${pE}%)`);
-  }
-
-  function renderOverviewEvents(logs) {
-    const box = $('overviewEvents');
-    if (!box) return;
-    box.textContent = '';
-    if (!logs || !logs.length) {
-      box.appendChild(elWithText('div', 'empty-state', 'No automation events logged yet.'));
-      return;
-    }
-    logs.slice(0, 6).forEach((l) => {
-      const item = document.createElement('div');
-      item.className = 'event-item';
-      const top = document.createElement('div');
-      top.className = 'event-top';
-      const left = document.createElement('div');
-      left.style.display = 'flex';
-      left.style.gap = '6px';
-      left.style.alignItems = 'center';
-      left.appendChild(elWithText('span', `chip ${chipClassForStatus(l.status)}`, (l.status || '').toUpperCase()));
-      left.appendChild(elWithText('strong', 'mono-sm', l.action || ''));
-      top.appendChild(left);
-      top.appendChild(elWithText('span', 'mono-xs', l.timestamp || l.ts || ''));
-      item.appendChild(top);
-      item.appendChild(elWithText('div', 'event-msg', l.message || ''));
-      box.appendChild(item);
-    });
   }
 
   /* =======================================================================
-     HISTORY & SWISS TELEMETRY CHARTS
+     HISTORY, 4 WING SPARKLINES & FULL ANALYTICS CHARTS
      ======================================================================= */
   async function loadHistory(dateStr, forceRefresh = false) {
     const dt = dateStr || state.historyDate;
@@ -653,6 +629,7 @@
       state.historyData = data;
       renderHistoryStats(data);
       if (dt === (BOOT.todayDate || state.historyDate)) {
+        renderWingSparklines(data);
         renderOverviewChart(data);
       }
       renderAnalyticsCharts(data);
@@ -701,11 +678,77 @@
     state.charts[key] = new Chart(canvas.getContext('2d'), config);
   }
 
+  function buildSparklineConfig(labels, values, color, fillRgba, yOpts = {}) {
+    const c = getChartColors();
+    return {
+      type: 'line',
+      data: {
+        labels,
+        datasets: [
+          {
+            data: values,
+            borderColor: color,
+            backgroundColor: fillRgba,
+            fill: true,
+            tension: 0.3,
+            pointRadius: 0,
+            borderWidth: 1.8,
+            spanGaps: true,
+          },
+        ],
+      },
+      options: {
+        responsive: true,
+        maintainAspectRatio: false,
+        animation: { duration: 400 },
+        plugins: { legend: { display: false }, tooltip: { enabled: true, mode: 'index', intersect: false } },
+        scales: {
+          x: {
+            ticks: { color: c.text, maxTicksLimit: 4, font: { family: 'JetBrains Mono', size: 9 } },
+            grid: { display: false },
+          },
+          y: {
+            ...yOpts,
+            ticks: { color: c.text, maxTicksLimit: 3, font: { family: 'JetBrains Mono', size: 9 } },
+            grid: { color: c.grid },
+          },
+        },
+      },
+    };
+  }
+
+  function renderWingSparklines(data) {
+    const pts = data.points || [];
+    const labels = pts.map((p) => shortTime(p.ts));
+
+    makeOrReplaceChart(
+      'sparkSolar',
+      'chartSparkSolar',
+      buildSparklineConfig(labels, pts.map((p) => p.pv_power != null ? Number((p.pv_power / 1000).toFixed(2)) : null), '#38bdf8', 'rgba(56, 189, 248, 0.16)', { beginAtZero: true })
+    );
+    makeOrReplaceChart(
+      'sparkBattery',
+      'chartSparkBattery',
+      buildSparklineConfig(labels, pts.map((p) => p.battery_soc), '#34d399', 'rgba(16, 185, 129, 0.16)', { min: 0, max: 100 })
+    );
+    makeOrReplaceChart(
+      'sparkLoad',
+      'chartSparkLoad',
+      buildSparklineConfig(labels, pts.map((p) => p.load_power != null ? Number((p.load_power / 1000).toFixed(2)) : null), '#67e8f9', 'rgba(103, 232, 249, 0.14)', { beginAtZero: true })
+    );
+    makeOrReplaceChart(
+      'sparkGrid',
+      'chartSparkGrid',
+      buildSparklineConfig(labels, pts.map((p) => p.grid_voltage), '#f59e0b', 'rgba(245, 158, 11, 0.14)', { suggestedMin: 210, suggestedMax: 250 })
+    );
+  }
+
   function renderOverviewChart(data) {
     const pts = data.points || [];
     const c = getChartColors();
     const labels = pts.map((p) => shortTime(p.ts));
-    setText('ovChartSub', `${data.date} • ${pts.length} Synchronized Samples`);
+    const monoFont = { family: 'JetBrains Mono', size: 9.5 };
+    setText('ovChartSub', `${data.date} • ${pts.length} Samples`);
 
     makeOrReplaceChart('overview', 'chartOverview', {
       type: 'line',
@@ -713,29 +756,48 @@
         labels,
         datasets: [
           {
-            label: 'Solar PV (W)', data: pts.map((p) => p.pv_power),
-            borderColor: '#e5a00d', backgroundColor: 'rgba(229, 160, 13, 0.12)',
-            fill: true, tension: 0.2, pointRadius: 0, borderWidth: 1.8, yAxisID: 'y',
+            label: 'Solar PV (W)',
+            data: pts.map((p) => p.pv_power),
+            borderColor: '#38bdf8',
+            backgroundColor: 'rgba(56, 189, 248, 0.16)',
+            fill: true,
+            tension: 0.28,
+            pointRadius: 0,
+            borderWidth: 2,
+            yAxisID: 'y',
           },
           {
-            label: 'AC Load (W)', data: pts.map((p) => p.load_power),
-            borderColor: '#7dd3fc', backgroundColor: 'rgba(125, 211, 252, 0.08)',
-            fill: true, tension: 0.2, pointRadius: 0, borderWidth: 1.6, yAxisID: 'y',
+            label: 'AC Load (W)',
+            data: pts.map((p) => p.load_power),
+            borderColor: '#f59e0b',
+            backgroundColor: 'rgba(245, 158, 11, 0.1)',
+            fill: true,
+            tension: 0.28,
+            pointRadius: 0,
+            borderWidth: 1.6,
+            yAxisID: 'y',
           },
           {
-            label: 'GEL SOC (%)', data: pts.map((p) => p.battery_soc),
-            borderColor: '#10b981', borderDash: [3, 3], tension: 0.2, pointRadius: 0, borderWidth: 1.5, yAxisID: 'y1',
+            label: 'GEL SOC (%)',
+            data: pts.map((p) => p.battery_soc),
+            borderColor: '#34d399',
+            borderDash: [4, 3],
+            tension: 0.25,
+            pointRadius: 0,
+            borderWidth: 1.6,
+            yAxisID: 'y1',
           },
         ],
       },
       options: {
-        responsive: true, maintainAspectRatio: false,
+        responsive: true,
+        maintainAspectRatio: false,
         interaction: { mode: 'index', intersect: false },
-        plugins: { legend: { labels: { color: c.text, boxWidth: 10, font: { family: 'IBM Plex Mono', size: 10 } } } },
+        plugins: { legend: { labels: { color: c.text, boxWidth: 10, font: monoFont } } },
         scales: {
-          x: { ticks: { color: c.text, maxTicksLimit: 10, font: { family: 'IBM Plex Mono', size: 10 } }, grid: { color: c.grid } },
-          y: { position: 'left', beginAtZero: true, ticks: { color: c.text, font: { family: 'IBM Plex Mono', size: 10 } }, grid: { color: c.grid } },
-          y1: { position: 'right', min: 0, max: 100, ticks: { color: '#10b981', font: { family: 'IBM Plex Mono', size: 10 } }, grid: { drawOnChartArea: false } },
+          x: { ticks: { color: c.text, maxTicksLimit: 10, font: monoFont }, grid: { color: c.grid } },
+          y: { position: 'left', beginAtZero: true, ticks: { color: c.text, font: monoFont }, grid: { color: c.grid } },
+          y1: { position: 'right', min: 0, max: 100, ticks: { color: '#34d399', font: monoFont }, grid: { drawOnChartArea: false } },
         },
       },
     });
@@ -746,15 +808,15 @@
     const sums = data.daily_summaries || [];
     const c = getChartColors();
     const labels = pts.map((p) => shortTime(p.ts));
-    const monoFont = { family: 'IBM Plex Mono', size: 10 };
+    const monoFont = { family: 'JetBrains Mono', size: 10 };
 
     makeOrReplaceChart('power', 'chartPower', {
       type: 'line',
       data: {
         labels,
         datasets: [
-          { label: 'Solar PV (W)', data: pts.map((p) => p.pv_power), borderColor: '#e5a00d', backgroundColor: 'rgba(229, 160, 13, 0.14)', fill: true, tension: 0.2, pointRadius: 0, borderWidth: 1.8 },
-          { label: 'AC Load (W)', data: pts.map((p) => p.load_power), borderColor: '#7dd3fc', backgroundColor: 'rgba(125, 211, 252, 0.09)', fill: true, tension: 0.2, pointRadius: 0, borderWidth: 1.6 },
+          { label: 'Solar PV (W)', data: pts.map((p) => p.pv_power), borderColor: '#38bdf8', backgroundColor: 'rgba(56, 189, 248, 0.16)', fill: true, tension: 0.22, pointRadius: 0, borderWidth: 2 },
+          { label: 'AC Load (W)', data: pts.map((p) => p.load_power), borderColor: '#f59e0b', backgroundColor: 'rgba(245, 158, 11, 0.11)', fill: true, tension: 0.22, pointRadius: 0, borderWidth: 1.7 },
         ],
       },
       options: {
@@ -772,10 +834,10 @@
       data: {
         labels,
         datasets: [
-          { label: 'SOC (%)', data: pts.map((p) => p.battery_soc), borderColor: '#10b981', backgroundColor: 'rgba(16, 185, 129, 0.1)', fill: true, tension: 0.2, pointRadius: 0, borderWidth: 1.8, yAxisID: 'y' },
-          { label: 'Voltage (V)', data: pts.map((p) => p.battery_voltage), borderColor: '#7dd3fc', tension: 0.2, pointRadius: 0, borderWidth: 1.6, yAxisID: 'y1' },
-          { label: 'Guard 44.0V', data: labels.map(() => 44.0), borderColor: 'rgba(249, 115, 22, 0.65)', borderDash: [5, 4], pointRadius: 0, borderWidth: 1.2, yAxisID: 'y1' },
-          { label: 'Comeback 43.0V', data: labels.map(() => 43.0), borderColor: 'rgba(239, 68, 68, 0.65)', borderDash: [3, 4], pointRadius: 0, borderWidth: 1.2, yAxisID: 'y1' },
+          { label: 'SOC (%)', data: pts.map((p) => p.battery_soc), borderColor: '#34d399', backgroundColor: 'rgba(16, 185, 129, 0.13)', fill: true, tension: 0.22, pointRadius: 0, borderWidth: 2, yAxisID: 'y' },
+          { label: 'Voltage (V)', data: pts.map((p) => p.battery_voltage), borderColor: '#38bdf8', tension: 0.22, pointRadius: 0, borderWidth: 1.6, yAxisID: 'y1' },
+          { label: 'Guard 44.0V', data: labels.map(() => 44.0), borderColor: 'rgba(245, 158, 11, 0.72)', borderDash: [5, 4], pointRadius: 0, borderWidth: 1.2, yAxisID: 'y1' },
+          { label: 'Comeback 43.0V', data: labels.map(() => 43.0), borderColor: 'rgba(244, 63, 94, 0.72)', borderDash: [3, 4], pointRadius: 0, borderWidth: 1.2, yAxisID: 'y1' },
         ],
       },
       options: {
@@ -783,8 +845,8 @@
         plugins: { legend: { labels: { color: c.text, boxWidth: 10, font: monoFont } } },
         scales: {
           x: { ticks: { color: c.text, maxTicksLimit: 12, font: monoFont }, grid: { color: c.grid } },
-          y: { position: 'left', min: 0, max: 100, ticks: { color: '#10b981', font: monoFont }, grid: { color: c.grid } },
-          y1: { position: 'right', suggestedMin: 41, suggestedMax: 58, ticks: { color: '#7dd3fc', font: monoFont }, grid: { drawOnChartArea: false } },
+          y: { position: 'left', min: 0, max: 100, ticks: { color: '#34d399', font: monoFont }, grid: { color: c.grid } },
+          y1: { position: 'right', suggestedMin: 41, suggestedMax: 58, ticks: { color: '#38bdf8', font: monoFont }, grid: { drawOnChartArea: false } },
         },
       },
     });
@@ -794,10 +856,10 @@
       data: {
         labels,
         datasets: [
-          { label: 'Core Temp (°C, Reg 4557)', data: pts.map((p) => p.inverter_temp_c), borderColor: '#f97316', backgroundColor: 'rgba(249, 115, 22, 0.14)', fill: true, spanGaps: true, tension: 0.2, pointRadius: 2, borderWidth: 2, yAxisID: 'y' },
-          { label: 'Warn 75°C', data: labels.map(() => 75), borderColor: 'rgba(229, 160, 13, 0.7)', borderDash: [5, 4], pointRadius: 0, borderWidth: 1.2, yAxisID: 'y' },
-          { label: 'Redline 85°C', data: labels.map(() => 85), borderColor: 'rgba(239, 68, 68, 0.8)', borderDash: [3, 4], pointRadius: 0, borderWidth: 1.2, yAxisID: 'y' },
-          { label: 'Grid Voltage (V)', data: pts.map((p) => p.grid_voltage), borderColor: '#94a3b8', tension: 0.2, pointRadius: 0, borderWidth: 1.4, yAxisID: 'y1' },
+          { label: 'Core Temp (°C, Reg 4557)', data: pts.map((p) => p.inverter_temp_c), borderColor: '#f97316', backgroundColor: 'rgba(249, 115, 22, 0.16)', fill: true, spanGaps: true, tension: 0.22, pointRadius: 2, borderWidth: 2, yAxisID: 'y' },
+          { label: 'Warn 75°C', data: labels.map(() => 75), borderColor: 'rgba(245, 158, 11, 0.75)', borderDash: [5, 4], pointRadius: 0, borderWidth: 1.2, yAxisID: 'y' },
+          { label: 'Redline 85°C', data: labels.map(() => 85), borderColor: 'rgba(244, 63, 94, 0.85)', borderDash: [3, 4], pointRadius: 0, borderWidth: 1.2, yAxisID: 'y' },
+          { label: 'Grid Voltage (V)', data: pts.map((p) => p.grid_voltage), borderColor: '#67e8f9', tension: 0.22, pointRadius: 0, borderWidth: 1.4, yAxisID: 'y1' },
         ],
       },
       options: {
@@ -806,7 +868,7 @@
         scales: {
           x: { ticks: { color: c.text, maxTicksLimit: 12, font: monoFont }, grid: { color: c.grid } },
           y: { position: 'left', suggestedMin: 20, suggestedMax: 100, ticks: { color: '#f97316', font: monoFont }, grid: { color: c.grid } },
-          y1: { position: 'right', suggestedMin: 180, suggestedMax: 260, ticks: { color: '#94a3b8', font: monoFont }, grid: { drawOnChartArea: false } },
+          y1: { position: 'right', suggestedMin: 180, suggestedMax: 260, ticks: { color: '#67e8f9', font: monoFont }, grid: { drawOnChartArea: false } },
         },
       },
     });
@@ -816,8 +878,8 @@
       data: {
         labels: sums.map((s) => s.date),
         datasets: [
-          { type: 'bar', label: 'Daily Yield (kWh)', data: sums.map((s) => s.solar_kwh), backgroundColor: 'rgba(229, 160, 13, 0.72)', borderColor: '#e5a00d', borderWidth: 1, yAxisID: 'y' },
-          { type: 'line', label: 'Peak Temp (°C)', data: sums.map((s) => s.max_temp_c), borderColor: '#ef4444', backgroundColor: '#ef4444', tension: 0.2, borderWidth: 2, pointRadius: 3.5, yAxisID: 'y1' },
+          { type: 'bar', label: 'Daily Yield (kWh)', data: sums.map((s) => s.solar_kwh), backgroundColor: 'rgba(56, 189, 248, 0.7)', borderColor: '#38bdf8', borderWidth: 1, yAxisID: 'y' },
+          { type: 'line', label: 'Peak Temp (°C)', data: sums.map((s) => s.max_temp_c), borderColor: '#f43f5e', backgroundColor: '#f43f5e', tension: 0.22, borderWidth: 2, pointRadius: 3.5, yAxisID: 'y1' },
         ],
       },
       options: {
@@ -825,15 +887,15 @@
         plugins: { legend: { labels: { color: c.text, boxWidth: 10, font: monoFont } } },
         scales: {
           x: { ticks: { color: c.text, font: monoFont }, grid: { color: c.grid } },
-          y: { position: 'left', beginAtZero: true, ticks: { color: '#e5a00d', font: monoFont }, grid: { color: c.grid } },
-          y1: { position: 'right', suggestedMin: 20, suggestedMax: 100, ticks: { color: '#ef4444', font: monoFont }, grid: { drawOnChartArea: false } },
+          y: { position: 'left', beginAtZero: true, ticks: { color: '#38bdf8', font: monoFont }, grid: { color: c.grid } },
+          y1: { position: 'right', suggestedMin: 20, suggestedMax: 100, ticks: { color: '#f43f5e', font: monoFont }, grid: { drawOnChartArea: false } },
         },
       },
     });
   }
 
   /* =======================================================================
-     CONTROLS, HARDWARE, LOGS & PLATFORM HEALTH
+     AUTOMATION, HARDWARE 00–42, PLATFORM HEALTH & AUDIT LOGS
      ======================================================================= */
   function renderKvGrid(container, pairs) {
     container.textContent = '';
@@ -853,7 +915,7 @@
       tlBadge.textContent = bg.billing_period_active
         ? `BILLING CYCLE (DAY ${bg.current_day} • 10:00 SOLAR)`
         : `STANDARD CYCLE (DAY ${bg.current_day} • 04:00 SOLAR)`;
-      tlBadge.className = `tag-mono ${bg.billing_period_active ? 'c-pv' : 'c-batt'}`;
+      tlBadge.className = `hud-pill ${bg.billing_period_active ? 'pill-amber' : 'pill-emerald'}`;
     }
 
     const m = String(d.current_time_local || '').match(/(\d{2}):(\d{2})/);
@@ -866,7 +928,7 @@
     const alive = $('schedAlivePill');
     if (alive) {
       alive.textContent = d.scheduler_thread_alive ? 'THREAD ALIVE' : 'STOPPED';
-      alive.className = `tag-mono ${d.scheduler_thread_alive ? 'c-batt' : 'c-danger'}`;
+      alive.className = `hud-pill ${d.scheduler_thread_alive ? 'pill-emerald' : 'pill-danger'}`;
     }
 
     const tbody = $('jobsTableBody');
@@ -933,7 +995,7 @@
     const db = d.database || {};
     if ($('healthDbBadge')) {
       $('healthDbBadge').textContent = db.provider || (db.engine || 'SQLite').toUpperCase();
-      $('healthDbBadge').className = `tag-mono ${db.engine === 'postgresql' ? 'c-batt' : 'c-load'}`;
+      $('healthDbBadge').className = `hud-pill ${db.engine === 'postgresql' ? 'pill-emerald' : 'pill-cyan'}`;
     }
     if ($('healthDbGrid')) {
       renderKvGrid($('healthDbGrid'), [
@@ -1017,7 +1079,6 @@
     setText('hwMetaReg4535', `REG 4535: ${d.reg4535_hex || '--'}`);
     setText('hwMetaTs', `SYNCED: ${d.timestamp || 'LIVE'}`);
 
-    // Tab 1: Official Manual 33-Program Matrix
     const pBody = $('hwProgramsBody');
     if (pBody) {
       pBody.textContent = '';
@@ -1092,7 +1153,6 @@
       });
     }
 
-    // Tab 2: Live Categorized Parameters
     const grid = $('hwCategoriesGrid');
     if (grid) {
       grid.textContent = '';
@@ -1106,11 +1166,11 @@
         shown += filtered.length;
 
         const card = document.createElement('div');
-        card.className = 'monolith-panel';
+        card.className = 'hud-card';
         const head = document.createElement('div');
-        head.className = 'pane-header';
-        head.appendChild(elWithText('h3', 'pane-title', catName));
-        head.appendChild(elWithText('span', 'tag-mono', String(filtered.length)));
+        head.className = 'hc-head';
+        head.appendChild(elWithText('span', 'hc-title', catName));
+        head.appendChild(elWithText('span', 'hud-pill pill-cyan', String(filtered.length)));
         card.appendChild(head);
 
         filtered.forEach((it) => {
@@ -1122,10 +1182,9 @@
         });
         grid.appendChild(card);
       });
-      if (!shown) grid.appendChild(elWithText('div', 'monolith-panel empty-state', 'No matching parameters.'));
+      if (!shown) grid.appendChild(elWithText('div', 'hud-card empty-state', 'No matching parameters.'));
     }
 
-    // Tab 4: Raw Modbus + Faults + Warnings
     const mBody = $('hwModbusBody');
     if (mBody) {
       mBody.textContent = '';
@@ -1276,7 +1335,7 @@
           await apiGet('/api/telemetry?refresh=true');
           await loadStatus();
           await loadHistory(state.historyDate, false);
-          showToast('Live telemetry & Modbus registers synchronized.', 'success');
+          showToast('Live telemetry, weather & Modbus synchronized.', 'success');
         } catch (err) {
           showToast(`Sync failed: ${err.message}`, 'error');
         } finally {
@@ -1326,10 +1385,10 @@
       });
     }
 
-    document.querySelectorAll('.tab-btn').forEach((btn) => {
+    document.querySelectorAll('.sub-tab').forEach((btn) => {
       btn.addEventListener('click', () => {
         const target = btn.dataset.hwtab;
-        document.querySelectorAll('.tab-btn').forEach((b) => b.classList.toggle('active', b === btn));
+        document.querySelectorAll('.sub-tab').forEach((b) => b.classList.toggle('active', b === btn));
         if ($('hwPanelPrograms')) $('hwPanelPrograms').classList.toggle('active', target === 'programs');
         if ($('hwPanelParams')) $('hwPanelParams').classList.toggle('active', target === 'params');
         if ($('hwPanelControls')) $('hwPanelControls').classList.toggle('active', target === 'controls');
@@ -1381,7 +1440,8 @@
   }
 
   async function boot() {
-    initThemeAndDensity();
+    startLiveClock();
+    initTheme();
     initNavigation();
     initBindings();
 
@@ -1393,7 +1453,7 @@
       loadStatus();
       if (state.activeView === 'overview' || state.activeView === 'analytics') {
         loadHistory(state.historyDate, false);
-      } else if (state.activeView === 'logs') {
+      } else if (state.activeView === 'health') {
         loadLogs();
       }
     }, 60000);
