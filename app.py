@@ -895,6 +895,8 @@ def fetch_local_weather(force: bool = False) -> dict:
     fallback = {
         "success": False,
         "location": WEATHER_LOCATION,
+        "lat": WEATHER_LAT,
+        "lon": WEATHER_LON,
         "temp_c": None,
         "humidity_pct": None,
         "wind_kmh": None,
@@ -902,6 +904,7 @@ def fetch_local_weather(force: bool = False) -> dict:
         "condition": "Syncing",
         "icon_type": "sun",
     }
+    headers = {"User-Agent": "HELIOS-Energy-Platform/4.0"}
     try:
         url = (
             f"https://api.open-meteo.com/v1/forecast"
@@ -909,14 +912,17 @@ def fetch_local_weather(force: bool = False) -> dict:
             f"&current=temperature_2m,relative_humidity_2m,weather_code,wind_speed_10m,shortwave_radiation"
             f"&timezone=auto"
         )
-        r = requests.get(url, timeout=4)
+        r = requests.get(url, headers=headers, timeout=6)
         if r.ok:
             cur = (r.json() or {}).get("current") or {}
             wcode = int(cur.get("weather_code") or 0)
             cond, ico = WMO_WEATHER_LABELS.get(wcode, ("Clear", "sun"))
             res = {
                 "success": True,
+                "source": "open-meteo",
                 "location": WEATHER_LOCATION,
+                "lat": WEATHER_LAT,
+                "lon": WEATHER_LON,
                 "temp_c": round(float(cur["temperature_2m"]), 1) if cur.get("temperature_2m") is not None else None,
                 "humidity_pct": int(round(float(cur["relative_humidity_2m"]))) if cur.get("relative_humidity_2m") is not None else None,
                 "wind_kmh": round(float(cur["wind_speed_10m"]), 1) if cur.get("wind_speed_10m") is not None else None,
@@ -931,6 +937,37 @@ def fetch_local_weather(force: bool = False) -> dict:
             return res
     except Exception as e:
         logger.debug(f"Open-Meteo weather fetch skipped: {e}")
+
+    # Secondary zero-key fallback (wttr.in) if Render shared egress IP is rate-limited by Open-Meteo
+    try:
+        wttr_url = f"https://wttr.in/{WEATHER_LAT},{WEATHER_LON}?format=j1"
+        r2 = requests.get(wttr_url, headers=headers, timeout=6)
+        if r2.ok:
+            cc = ((r2.json() or {}).get("current_condition") or [{}])[0]
+            if cc.get("temp_C") is not None:
+                desc = (((cc.get("weatherDesc") or [{}])[0]).get("value") or "Clear").strip()
+                dl = desc.lower()
+                ico = "rain" if any(k in dl for k in ("rain", "drizzle", "shower", "storm")) else ("cloud" if any(k in dl for k in ("cloud", "overcast", "mist", "fog")) else "sun")
+                res = {
+                    "success": True,
+                    "source": "wttr.in",
+                    "location": WEATHER_LOCATION,
+                    "lat": WEATHER_LAT,
+                    "lon": WEATHER_LON,
+                    "temp_c": round(float(cc["temp_C"]), 1),
+                    "humidity_pct": int(round(float(cc["humidity"]))) if cc.get("humidity") is not None else None,
+                    "wind_kmh": round(float(cc["windspeedKmph"]), 1) if cc.get("windspeedKmph") is not None else None,
+                    "irradiance_wm2": None,
+                    "condition": desc,
+                    "icon_type": ico,
+                    "updated_at": datetime.now(TIMEZONE).strftime("%H:%M"),
+                }
+                with state_lock:
+                    _weather_cache["ts"] = now_ts
+                    _weather_cache["data"] = res
+                return res
+    except Exception as e:
+        logger.debug(f"wttr.in weather fallback skipped: {e}")
 
     with state_lock:
         if _weather_cache["data"]:

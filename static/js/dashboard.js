@@ -355,7 +355,40 @@
     }
   }
 
-  function renderWeather(w) {
+  let _clientWeatherCache = { ts: 0, data: null };
+
+  async function fetchClientOpenMeteo(lat = 13.7563, lon = 100.5018, location = 'Bangkok, TH') {
+    const now = Date.now();
+    if (_clientWeatherCache.data && now - _clientWeatherCache.ts < 900000) {
+      return _clientWeatherCache.data;
+    }
+    try {
+      const url = `https://api.open-meteo.com/v1/forecast?latitude=${encodeURIComponent(lat)}&longitude=${encodeURIComponent(lon)}&current=temperature_2m,relative_humidity_2m,weather_code,wind_speed_10m,shortwave_radiation&timezone=auto`;
+      const res = await fetch(url);
+      if (!res.ok) return null;
+      const cur = (await res.json()).current || {};
+      const code = Number(cur.weather_code || 0);
+      let condition = 'Clear';
+      let iconType = 'sun';
+      if (code >= 51) { condition = 'Rain'; iconType = 'rain'; }
+      else if (code >= 2) { condition = code === 2 ? 'Partly Cloudy' : 'Cloudy'; iconType = 'cloud'; }
+      const parsed = {
+        success: true,
+        location,
+        temp_c: cur.temperature_2m != null ? Number(cur.temperature_2m) : null,
+        humidity_pct: cur.relative_humidity_2m != null ? Math.round(Number(cur.relative_humidity_2m)) : null,
+        irradiance_wm2: cur.shortwave_radiation != null ? Math.round(Number(cur.shortwave_radiation)) : 0,
+        condition,
+        icon_type: iconType,
+      };
+      _clientWeatherCache = { ts: now, data: parsed };
+      return parsed;
+    } catch (_e) {
+      return null;
+    }
+  }
+
+  function applyWeatherDom(w) {
     if (!w) return;
     const icoType = w.icon_type || 'sun';
     const icoEl = $('weatherIconSvg');
@@ -369,6 +402,16 @@
     const loc = (w.location || 'Bangkok, TH').split(',')[0];
     const rh = w.humidity_pct != null ? `${w.humidity_pct}% RH` : '--% RH';
     setText('weatherSub', `${loc} • ${w.condition || 'Clear'} • ${rh}`);
+  }
+
+  function renderWeather(w) {
+    if (!w) return;
+    applyWeatherDom(w);
+    if (!w.success || w.irradiance_wm2 == null) {
+      fetchClientOpenMeteo(w.lat || 13.7563, w.lon || 100.5018, w.location || 'Bangkok, TH').then((cw) => {
+        if (cw) applyWeatherDom(cw);
+      });
+    }
   }
 
   function setHudRing(arcId, pct) {
