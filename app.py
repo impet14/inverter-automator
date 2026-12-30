@@ -479,6 +479,8 @@ def backfill_date_from_cloud(date_str: str) -> dict:
         inserted = db.bulk_backfill_telemetry(recs)
         if recs:
             db.upsert_daily_summary(date_str, solar_kwh=hist.get("solar_kwh"))
+        with state_lock:
+            _balance_cache["ts"] = 0.0
         return {"success": True, "date": date_str, "backfilled": inserted, "solar_kwh": hist.get("solar_kwh", 0.0)}
     return hist
 
@@ -503,6 +505,8 @@ def refresh_telemetry_and_monitor(run_guards: bool = True) -> dict:
             latest_telemetry = t_res
         _update_temp_stats(t_res)
         db.insert_telemetry(t_res, source="live")
+        with state_lock:
+            _balance_cache["ts"] = 0.0
         if t_res.get("output_priority"):
             update_inverter_status_from_result("read-status", {"success": True, "parsed": t_res["output_priority"]})
 
@@ -537,6 +541,7 @@ def refresh_telemetry_and_monitor(run_guards: bool = True) -> dict:
         "economics": get_energy_economics(),
         "engineering": get_engineering_kpis(),
         "weather": fetch_local_weather(),
+        "sun": compute_sun_info(),
         "notifications": inverter_control.get_notification_status(),
         "warnings": latest_warnings,
     }
@@ -975,6 +980,216 @@ def fetch_local_weather(force: bool = False) -> dict:
     return fallback
 
 
+def compute_sun_info(now_dt: datetime = None, lat: float = None, lon: float = None) -> dict:
+    """
+    Local sunrise / sunset / solar noon via the NOAA solar position approximation
+    (pure Python, zero dependencies, accurate to ~1–2 minutes for tropical latitudes).
+    Also returns the current sky phase used by the dashboard's time-aware scene.
+    """
+    now_dt = now_dt or datetime.now(TIMEZONE)
+    lat = WEATHER_LAT if lat is None else lat
+    lon = WEATHER_LON if lon is None else lon
+    d = now_dt.date()
+
+    n = d.timetuple().tm_yday
+    g = 2.0 * math.pi / 365.0 * (n - 1)
+    eqtime = 229.18 * (
+        0.000075 + 0.001868 * math.cos(g) - 0.032077 * math.sin(g)
+        - 0.014615 * math.cos(2 * g) - 0.040849 * math.sin(2 * g)
+    )
+    decl = (
+        0.006918 - 0.399912 * math.cos(g) + 0.070257 * math.sin(g)
+        - 0.006758 * math.cos(2 * g) + 0.000907 * math.sin(2 * g)
+        - 0.002697 * math.cos(3 * g) + 0.00148 * math.sin(3 * g)
+    )
+    lat_r = math.radians(lat)
+    cos_ha = (math.cos(math.radians(90.833)) / (math.cos(lat_r) * math.cos(decl))) - math.tan(lat_r) * math.tan(decl)
+    cos_ha = max(-1.0, min(1.0, cos_ha))
+    ha = math.degrees(math.acos(cos_ha))
+
+    try:
+        ref = now_dt.replace(hour=12, minute=0, second=0, microsecond=0)
+        offset_min = ref.utcoffset().total_seconds() / 60.0 if ref.utcoffset() is not None else 0.0
+    except Exception:
+        offset_min = 420.0
+
+    sunrise_min = (720.0 - 4.0 * (lon + ha) - eqtime + offset_min) % 1440
+    sunset_min = (720.0 - 4.0 * (lon - ha) - eqtime + offset_min) % 1440
+    noon_min = (720.0 - 4.0 * lon - eqtime + offset_min) % 1440
+    now_min = now_dt.hour * 60 + now_dt.minute + now_dt.second / 60.0
+
+    def _hhmm(m: float) -> str:
+        m = int(round(m)) % 1440
+        return f"{m // 60:02d}:{m % 60:02d}"
+
+    is_day = sunrise_min <= now_min <= sunset_min
+    progress = round((now_min - sunrise_min) / max(1.0, sunset_min - sunrise_min), 4) if is_day else None
+
+    if now_min < sunrise_min - 40 or now_min > sunset_min + 40:
+        phase = "night"
+    elif now_min < sunrise_min + 45:
+        phase = "dawn"
+    elif now_min < sunset_min - 75:
+        phase = "day"
+    elif now_min <= sunset_min:
+        phase = "golden"
+    else:
+        phase = "dusk"
+
+    if now_min < sunrise_min:
+        to_sunrise = sunrise_min - now_min
+    else:
+        to_sunrise = (1440 - now_min) + sunrise_min
+
+    return {
+        "date": d.isoformat(),
+        "sunrise": _hhmm(sunrise_min),
+        "sunset": _hhmm(sunset_min),
+        "solar_noon": _hhmm(noon_min),
+        "sunrise_min": round(sunrise_min, 1),
+        "sunset_min": round(sunset_min, 1),
+        "solar_noon_min": round(noon_min, 1),
+        "day_length_min": round(sunset_min - sunrise_min, 1),
+        "now_min": round(now_min, 1),
+        "now_local": now_dt.strftime("%Y-%m-%d %H:%M:%S"),
+        "is_day": is_day,
+        "progress": progress,
+        "phase": phase,
+        "minutes_to_sunrise": None if is_day else round(to_sunrise, 0),
+        "lat": lat,
+        "lon": lon,
+    }
+
+
+def _parse_ts_seconds(ts) -> float:
+    try:
+        s = str(ts)[:19]
+        dt = datetime.strptime(s, "%Y-%m-%d %H:%M:%S")
+        return dt.timestamp()
+    except Exception:
+        return None
+
+
+def compute_energy_balance(points: list, max_gap_min: float = 15.0) -> dict:
+    """
+    Honest energy balance by trapezoidal integration of recorded telemetry samples.
+    Gaps longer than `max_gap_min` are skipped (no invented energy).
+
+    Returns where solar energy went (home / battery / grid export) and where home energy
+    came from (solar direct / battery / grid), plus true self-sufficiency %.
+    """
+    rows = []
+    for p in points or []:
+        t = _parse_ts_seconds(p.get("ts") or p.get("timestamp"))
+        if t is None:
+            continue
+        v = float(p.get("battery_voltage") or 48.0)
+        soc_val = p.get("battery_soc")
+        rows.append({
+            "t": t,
+            "pv": max(0.0, float(p.get("pv_power") or 0.0)),
+            "load": max(0.0, float(p.get("load_power") or 0.0)),
+            "chg": max(0.0, float(p.get("battery_charge_a") or p.get("battery_charge_current") or 0.0)) * v,
+            "dis": max(0.0, float(p.get("battery_discharge_a") or p.get("battery_discharge_current") or 0.0)) * v,
+            "soc": float(soc_val) if soc_val is not None else None,
+            "work": str(p.get("working_state") or "").lower(),
+            "grid": p.get("grid_online") in (True, 1, "1", "true", "True"),
+        })
+    rows.sort(key=lambda r: r["t"])
+
+    cap_wh = BATTERY_CAPACITY_KWH * 1000.0
+    acc = {k: 0.0 for k in ("solar", "load", "solar_direct", "batt_chg", "batt_dis", "grid_import", "export")}
+    covered_h = 0.0
+    for a, b in zip(rows, rows[1:]):
+        dt_h = (b["t"] - a["t"]) / 3600.0
+        if dt_h <= 0 or dt_h > (max_gap_min / 60.0):
+            continue
+        covered_h += dt_h
+        pv = (a["pv"] + b["pv"]) / 2.0
+        ld = (a["load"] + b["load"]) / 2.0
+        chg_wh = ((a["chg"] + b["chg"]) / 2.0) * dt_h
+        dis_wh = ((a["dis"] + b["dis"]) / 2.0) * dt_h
+
+        # Cloud backfill rows omit battery current; infer from ΔSOC / Battery Mode when currents are 0
+        if chg_wh == 0.0 and dis_wh == 0.0:
+            in_batt_mode = ("battery" in a["work"]) or ("battery" in b["work"])
+            dsoc = (b["soc"] - a["soc"]) if (a["soc"] is not None and b["soc"] is not None) else 0.0
+            if dsoc > 0 and pv > ld:
+                chg_wh = min((pv - ld) * dt_h, (dsoc / 100.0) * cap_wh)
+            elif in_batt_mode and ld > pv:
+                dis_wh = (ld - pv) * dt_h
+            elif dsoc < 0 and ld > pv:
+                dis_wh = min((ld - pv) * dt_h, (-dsoc / 100.0) * cap_wh)
+
+        grid_on = a["grid"] or b["grid"]
+        pv_wh = pv * dt_h
+        ld_wh = ld * dt_h
+        acc["solar"] += pv_wh
+        acc["load"] += ld_wh
+        acc["solar_direct"] += min(pv_wh, ld_wh)
+        acc["batt_chg"] += chg_wh
+        acc["batt_dis"] += dis_wh
+        if grid_on:
+            acc["grid_import"] += max(0.0, ld_wh - pv_wh - dis_wh)
+            acc["export"] += max(0.0, pv_wh - ld_wh - chg_wh)
+
+    kwh = {k: v / 1000.0 for k, v in acc.items()}
+    solar = kwh["solar"]
+    load = kwh["load"]
+
+    solar_to_home = min(kwh["solar_direct"], solar)
+    solar_to_batt = min(kwh["batt_chg"], max(0.0, solar - solar_to_home))
+    solar_to_grid = min(kwh["export"], max(0.0, solar - solar_to_home - solar_to_batt))
+
+    home_from_solar = min(kwh["solar_direct"], load)
+    home_from_batt = min(kwh["batt_dis"], max(0.0, load - home_from_solar))
+    home_from_grid = max(0.0, load - home_from_solar - home_from_batt)
+
+    self_suff = round(((home_from_solar + home_from_batt) / load) * 100.0) if load >= 0.05 else None
+
+    def r2(x):
+        return round(x, 2)
+
+    return {
+        "samples": len(rows),
+        "covered_hours": round(covered_h, 2),
+        "solar_kwh": r2(solar),
+        "load_kwh": r2(load),
+        "battery_charge_kwh": r2(kwh["batt_chg"]),
+        "battery_discharge_kwh": r2(kwh["batt_dis"]),
+        "grid_import_kwh": r2(home_from_grid),
+        "grid_export_kwh": r2(solar_to_grid),
+        "solar_to_home_kwh": r2(solar_to_home),
+        "solar_to_battery_kwh": r2(solar_to_batt),
+        "solar_to_grid_kwh": r2(solar_to_grid),
+        "home_from_solar_kwh": r2(home_from_solar),
+        "home_from_battery_kwh": r2(home_from_batt),
+        "home_from_grid_kwh": r2(home_from_grid),
+        "self_sufficiency_pct": self_suff,
+    }
+
+
+_balance_cache = {"key": None, "ts": 0.0, "data": None}
+
+
+def get_today_energy_balance() -> dict:
+    """Today's energy balance from the persistent telemetry DB (cached 60 s)."""
+    today_str = datetime.now(TIMEZONE).strftime("%Y-%m-%d")
+    now_ts = time.time()
+    with state_lock:
+        if _balance_cache["key"] == today_str and _balance_cache["data"] and now_ts - _balance_cache["ts"] < 60:
+            return _balance_cache["data"]
+    try:
+        bal = compute_energy_balance(db.get_telemetry_by_date(today_str))
+    except Exception as e:
+        logger.debug(f"Energy balance computation skipped: {e}")
+        bal = compute_energy_balance([])
+    bal["date"] = today_str
+    with state_lock:
+        _balance_cache.update({"key": today_str, "ts": now_ts, "data": bal})
+    return bal
+
+
 def get_engineering_kpis():
     """
     Comprehensive SCADA Engineering Telemetry & Asset Metadata:
@@ -1072,33 +1287,42 @@ def get_engineering_kpis():
     except Exception:
         age_days = None
 
-    # 5. Composite System Scores (Self-Sufficiency % & Optimization Health Score 0..100)
-    # Estimate today's load kWh from recorded samples or live load baseline (~7.5 kWh/day typical home)
-    est_daily_load_kwh = max(6.0, round((load_w * 24.0) / 1000.0, 2)) if load_w > 50 else 8.0
-    self_suff_pct = int(round(min(100.0, (today_kwh / max(1.0, est_daily_load_kwh)) * 100.0))) if today_kwh > 0 else (
-        int(round(min(100.0, (avg_daily_kwh / max(1.0, est_daily_load_kwh)) * 100.0))) if avg_daily_kwh > 0 else 0
-    )
+    # 5. Composite System Scores — honest Self-Sufficiency (from integrated energy balance)
+    #    and a transparent Health Score whose deductions are returned for the UI to explain.
+    balance = get_today_energy_balance()
+    self_suff_pct = balance.get("self_sufficiency_pct")
 
-    opt_score = 100
+    with state_lock:
+        warn_count = int((latest_warnings or {}).get("count") or 0)
+
+    deductions = []
     if cur_t is not None:
         if float(cur_t) >= TEMP_CRITICAL_C:
-            opt_score -= 22
+            deductions.append({"key": "temp_critical", "points": 22})
         elif float(cur_t) >= TEMP_WARNING_C:
-            opt_score -= 10
+            deductions.append({"key": "temp_warning", "points": 10})
     if soc is not None and int(soc) < 35:
-        opt_score -= 14
+        deductions.append({"key": "soc_low", "points": 14})
     if days_remaining <= 0:
-        opt_score -= 8
+        deductions.append({"key": "filter_overdue", "points": 8})
+    elif days_remaining <= 5:
+        deductions.append({"key": "filter_due", "points": 3})
     if t.get("grid_online") is False:
-        opt_score -= 15
-    opt_score = max(40, min(100, opt_score))
+        deductions.append({"key": "grid_offline", "points": 15})
+    if warn_count > 0:
+        deductions.append({"key": "device_warnings", "points": min(20, 10 * warn_count)})
+
+    opt_score = max(40, min(100, 100 - sum(d["points"] for d in deductions)))
 
     return {
         "system_scores": {
             "self_sufficiency_pct": self_suff_pct,
             "optimization_score": opt_score,
+            "health_score": opt_score,
+            "health_deductions": deductions,
             "strategy_label": "Grid-Tie Hybrid (HYd) + Billing Gate",
         },
+        "energy_balance": balance,
         "power_quality": {
             "load_active_w": round(load_w, 0),
             "load_apparent_va": round(load_va, 0),
@@ -1286,6 +1510,7 @@ def api_status():
         "economics": get_energy_economics(),
         "engineering": get_engineering_kpis(),
         "weather": fetch_local_weather(),
+        "sun": compute_sun_info(),
         "notifications": inverter_control.get_notification_status(),
         "warnings": latest_warnings,
         "safety_guards": get_guard_config_summary(),
@@ -1296,9 +1521,9 @@ def api_status():
             "billing_days": inverter_control.get_billing_skip_days(),
             "skip_active": is_skip,
             "billing_period_active": is_skip,
-            "normal_solar_schedule": f"{SOLAR_HOURS.zfill(2)}:{SOLAR_MINUTES}",
-            "billing_solar_schedule": f"{SOLAR_BILLING_HOURS.zfill(2)}:{SOLAR_BILLING_MINUTES}",
-            "sbu_schedule": f"{SBU_HOURS.zfill(2)}:{SBU_MINUTES.zfill(2) if SBU_MINUTES.isdigit() else SBU_MINUTES}",
+            "normal_solar_schedule": f"{SOLAR_HOURS.split(',')[0].zfill(2)}:{SOLAR_MINUTES.split(',')[0].zfill(2)}",
+            "billing_solar_schedule": f"{SOLAR_BILLING_HOURS.split(',')[0].zfill(2)}:{SOLAR_BILLING_MINUTES.split(',')[0].zfill(2)}",
+            "sbu_schedule": f"{SBU_HOURS.split(',')[0].zfill(2)}:{SBU_MINUTES.split(',')[0].zfill(2)}",
         },
         "next_solar_run": get_next_solar_run(),
         "next_scheduled_runs": get_next_job_runs(),
@@ -1322,6 +1547,7 @@ def api_telemetry():
         "economics": get_energy_economics(),
         "engineering": get_engineering_kpis(),
         "weather": fetch_local_weather(),
+        "sun": compute_sun_info(),
         "notifications": inverter_control.get_notification_status(),
         "warnings": latest_warnings,
         "safety_guards": get_guard_config_summary(),
@@ -1353,6 +1579,7 @@ def api_history():
         "date": date_str,
         "count": len(points),
         "points": points,
+        "energy_balance": compute_energy_balance(points),
         "day_summary": day_summary,
         "daily_summaries": list(reversed(summaries)),
         "backfill": backfill_info,
@@ -1522,6 +1749,48 @@ def api_telegram_webhook():
 def api_weather():
     force = request.args.get("refresh", "false").lower() in ("true", "1", "yes")
     return jsonify(fetch_local_weather(force=force))
+
+
+@app.route('/api/sun')
+def api_sun():
+    return jsonify(compute_sun_info())
+
+
+@app.route('/api/energy/calendar')
+def api_energy_calendar():
+    """Per-day solar yield, peak temperature & SOC range for a month (calendar heatmap)."""
+    month = (request.args.get("month") or datetime.now(TIMEZONE).strftime("%Y-%m")).strip()[:7]
+    try:
+        datetime.strptime(month, "%Y-%m")
+    except ValueError:
+        return jsonify({"success": False, "error": "month must be YYYY-MM"}), 400
+
+    rows = [s for s in db.get_daily_summaries(limit=400) if str(s.get("date", "")).startswith(month)]
+    rows.sort(key=lambda s: s.get("date"))
+    days = [{
+        "date": s.get("date"),
+        "solar_kwh": round(float(s.get("solar_kwh") or 0.0), 2),
+        "peak_pv_w": s.get("peak_pv_w"),
+        "peak_load_w": s.get("peak_load_w"),
+        "max_temp_c": s.get("max_temp_c"),
+        "min_soc": s.get("min_soc"),
+        "max_soc": s.get("max_soc"),
+        "samples": s.get("samples"),
+    } for s in rows]
+    total = round(sum(d["solar_kwh"] for d in days), 2)
+    producing = [d for d in days if d["solar_kwh"] > 0]
+    best = max(producing, key=lambda d: d["solar_kwh"]) if producing else None
+    return jsonify({
+        "success": True,
+        "month": month,
+        "days": days,
+        "total_kwh": total,
+        "avg_kwh": round(total / len(producing), 2) if producing else 0.0,
+        "best_day": best,
+        "savings_thb": round(total * ELECTRICITY_RATE_THB, 0),
+        "co2_kg": round(total * CO2_FACTOR_KG_PER_KWH, 1),
+        "rate_thb": ELECTRICITY_RATE_THB,
+    })
 
 
 @app.route('/api/logs')

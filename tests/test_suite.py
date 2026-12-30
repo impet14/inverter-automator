@@ -261,24 +261,82 @@ class TestFlaskAppAndGuards(unittest.TestCase):
         self.assertEqual(r.status_code, 200)
         html = r.get_data(as_text=True)
         self.assertIn("HELIOS", html)
-        self.assertIn("cockpit-grid", html)
-        self.assertIn("topoBusSvg", html)
-        self.assertIn("hero-hologram-house.webp", html)
-        self.assertIn("battCylLiquid", html)
-        self.assertIn("chartSparkSolar", html)
-        self.assertIn("dashboard.css", html)
-        self.assertIn("dashboard.js", html)
+        self.assertIn("flowSvg", html)
+        self.assertIn("storyChart", html)
+        self.assertIn("thermoGauge", html)
+        self.assertIn("schedClock", html)
+        self.assertIn("calGrid", html)
+        self.assertIn("helios.css", html)
+        self.assertIn("js/app.js", html)
 
-        for img in (
-            "hero-hologram-house.webp",
-            "hw-inverter.webp",
-            "hw-solar.webp",
-            "hw-battery.webp",
-            "hw-grid.webp",
-            "hw-home.webp",
+        for asset in (
+            "/static/css/helios.css",
+            "/static/js/app.js",
+            "/static/js/i18n.js",
+            "/static/js/flow.js",
+            "/static/js/gauges.js",
+            "/static/js/charts.js",
         ):
-            with self.client.get(f"/static/img/{img}") as ri:
-                self.assertEqual(ri.status_code, 200, f"Missing static asset {img}")
+            with self.client.get(asset) as ra:
+                self.assertEqual(ra.status_code, 200, f"Missing static asset {asset}")
+
+    def test_sun_info_energy_balance_and_calendar(self):
+        from datetime import datetime
+        import pytz
+        bkk = pytz.timezone("Asia/Bangkok")
+
+        # 1. Sun info at night (00:40 Bangkok) vs midday (12:25 Bangkok)
+        night_sun = self.app_mod.compute_sun_info(bkk.localize(datetime(2026, 12, 30, 0, 40)), 13.7563, 100.5018)
+        self.assertFalse(night_sun["is_day"])
+        self.assertEqual(night_sun["phase"], "night")
+        self.assertIsNone(night_sun["progress"])
+        self.assertTrue(night_sun["sunrise"].startswith("06:"))
+        self.assertTrue(night_sun["sunset"].startswith("17:") or night_sun["sunset"].startswith("18:"))
+
+        noon_sun = self.app_mod.compute_sun_info(bkk.localize(datetime(2026, 12, 30, 12, 25)), 13.7563, 100.5018)
+        self.assertTrue(noon_sun["is_day"])
+        self.assertEqual(noon_sun["phase"], "day")
+        self.assertGreater(noon_sun["progress"], 0.42)
+        self.assertLess(noon_sun["progress"], 0.58)
+
+        # 2. Honest Energy Balance: midnight running on grid with 0 solar -> 0% self-sufficiency (never 100%!)
+        night_bal = self.app_mod.compute_energy_balance([
+            {"ts": "2026-12-30 00:00:00", "pv_power": 0, "load_power": 200, "battery_charge_a": 0, "battery_discharge_a": 0, "battery_voltage": 45.0, "grid_online": 1},
+            {"ts": "2026-12-30 00:10:00", "pv_power": 0, "load_power": 200, "battery_charge_a": 0, "battery_discharge_a": 0, "battery_voltage": 45.0, "grid_online": 1},
+            {"ts": "2026-12-30 00:20:00", "pv_power": 0, "load_power": 200, "battery_charge_a": 0, "battery_discharge_a": 0, "battery_voltage": 45.0, "grid_online": 1},
+            {"ts": "2026-12-30 00:30:00", "pv_power": 0, "load_power": 200, "battery_charge_a": 0, "battery_discharge_a": 0, "battery_voltage": 45.0, "grid_online": 1},
+        ])
+        self.assertEqual(night_bal["solar_kwh"], 0.0)
+        self.assertAlmostEqual(night_bal["load_kwh"], 0.10, places=2)
+        self.assertAlmostEqual(night_bal["grid_import_kwh"], 0.10, places=2)
+        self.assertEqual(night_bal["self_sufficiency_pct"], 0)
+
+        # 3. Sunny midday: 3000W PV, 500W home load, 15A @ 52V (780W) battery charging -> 100% self-powered + export
+        day_bal = self.app_mod.compute_energy_balance([
+            {"ts": "2026-12-30 12:00:00", "pv_power": 3000, "load_power": 500, "battery_charge_a": 15, "battery_discharge_a": 0, "battery_voltage": 52.0, "grid_online": 1},
+            {"ts": "2026-12-30 12:10:00", "pv_power": 3000, "load_power": 500, "battery_charge_a": 15, "battery_discharge_a": 0, "battery_voltage": 52.0, "grid_online": 1},
+            {"ts": "2026-12-30 12:20:00", "pv_power": 3000, "load_power": 500, "battery_charge_a": 15, "battery_discharge_a": 0, "battery_voltage": 52.0, "grid_online": 1},
+            {"ts": "2026-12-30 12:30:00", "pv_power": 3000, "load_power": 500, "battery_charge_a": 15, "battery_discharge_a": 0, "battery_voltage": 52.0, "grid_online": 1},
+        ])
+        self.assertAlmostEqual(day_bal["solar_kwh"], 1.50, places=2)
+        self.assertAlmostEqual(day_bal["load_kwh"], 0.25, places=2)
+        self.assertAlmostEqual(day_bal["solar_to_home_kwh"], 0.25, places=2)
+        self.assertAlmostEqual(day_bal["solar_to_battery_kwh"], 0.39, places=2)
+        self.assertEqual(day_bal["self_sufficiency_pct"], 100)
+
+        # 4. /api/sun & /api/energy/calendar endpoints
+        r_sun = self.client.get("/api/sun")
+        self.assertEqual(r_sun.status_code, 200)
+        self.assertIn("sunrise", r_sun.get_json())
+
+        self.app_mod.db.insert_telemetry({"timestamp": "2026-12-28 12:00:00", "pv_power": 4000, "load_power": 400, "battery_soc": 98, "inverter_temp_c": 81})
+        self.app_mod.db.upsert_daily_summary("2026-12-28", solar_kwh=27.91)
+        r_cal = self.client.get("/api/energy/calendar?month=2026-12")
+        self.assertEqual(r_cal.status_code, 200)
+        cal = r_cal.get_json()
+        self.assertTrue(cal["success"])
+        self.assertGreaterEqual(cal["total_kwh"], 27.91)
+        self.assertEqual(self.client.get("/api/energy/calendar?month=bad").status_code, 400)
 
     def test_open_meteo_weather_and_fallback(self):
         # Reset weather cache
@@ -357,8 +415,11 @@ class TestFlaskAppAndGuards(unittest.TestCase):
 
         eng = st["engineering"]
         self.assertIn("system_scores", eng)
+        self.assertIn("energy_balance", eng)
+        self.assertIn("sun", st)
         self.assertGreaterEqual(eng["system_scores"]["optimization_score"], 50)
-        self.assertGreaterEqual(eng["system_scores"]["self_sufficiency_pct"], 0)
+        self.assertEqual(eng["system_scores"]["health_score"], eng["system_scores"]["optimization_score"])
+        self.assertIsInstance(eng["system_scores"]["health_deductions"], list)
         self.assertAlmostEqual(eng["power_quality"]["power_factor"], 0.61, places=2)
         self.assertEqual(eng["power_quality"]["load_reactive_var"], 205.0)
         self.assertAlmostEqual(eng["battery_engineering"]["voltage_per_12v_block"], 11.70, places=2)
@@ -368,16 +429,30 @@ class TestFlaskAppAndGuards(unittest.TestCase):
         self.assertEqual(eng["thermal_maintenance"]["headroom_to_err02_c"], 66.0)
         self.assertEqual(eng["asset_metadata"]["plant_id"], "5471981")
 
-        # Verify every DOM ID referenced in dashboard.js exists in templates/index.html
+        # Verify every DOM ID referenced across all V5 ES modules exists in templates/index.html,
+        # AND every data-i18n* key exists in both EN and TH dictionaries.
         import re
         with open(os.path.join(PROJECT_ROOT, "templates", "index.html"), encoding="utf-8") as fh:
             html_src = fh.read()
-        with open(os.path.join(PROJECT_ROOT, "static", "js", "dashboard.js"), encoding="utf-8") as fj:
-            js_src = fj.read()
         html_ids = set(re.findall(r'id="([^"]+)"', html_src))
-        js_ids = set(re.findall(r"(?:\$|setText|setHeroUnit|setHudRing)\(['\"]([a-zA-Z0-9_-]+)['\"]", js_src))
+        js_ids = set()
+        for mod_name in ("app.js", "flow.js", "gauges.js", "charts.js", "i18n.js"):
+            with open(os.path.join(PROJECT_ROOT, "static", "js", mod_name), encoding="utf-8") as fj:
+                js_src = fj.read()
+            js_ids.update(re.findall(r"(?:\$|setText|tweenNumber|getElementById)\(['\"]([a-zA-Z0-9_-]+)['\"]", js_src))
         missing = sorted(js_ids - html_ids)
-        self.assertEqual(missing, [], f"DOM IDs referenced in JS but missing in HTML: {missing}")
+        self.assertEqual(missing, [], f"DOM IDs referenced in V5 JS modules but missing in HTML: {missing}")
+
+        with open(os.path.join(PROJECT_ROOT, "static", "js", "i18n.js"), encoding="utf-8") as fi:
+            i18n_src = fi.read()
+        en_block = i18n_src.split("en: {")[1].split("th: {")[0]
+        th_block = i18n_src.split("th: {")[1].split("export function tr")[0]
+        en_keys = set(re.findall(r"'([a-z0-9]+\.[a-zA-Z0-9]+)'\s*:", en_block))
+        th_keys = set(re.findall(r"'([a-z0-9]+\.[a-zA-Z0-9]+)'\s*:", th_block))
+        self.assertEqual(en_keys, th_keys, f"EN/TH key mismatch: en-th={en_keys - th_keys}, th-en={th_keys - en_keys}")
+        html_i18n = set(re.findall(r'data-i18n(?:-title|-ph)?="([^"]+)"', html_src))
+        missing_i18n = sorted(html_i18n - en_keys)
+        self.assertEqual(missing_i18n, [], f"HTML data-i18n keys missing from i18n.js: {missing_i18n}")
 
         # Test LINE_CRITICAL_ONLY quota saver + Telegram unlimited routing
         with patch.dict(os.environ, {
