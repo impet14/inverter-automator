@@ -584,7 +584,8 @@ select.input { padding-right: 28px; }
 .kpi-meta span { display: flex; flex-direction: column; gap: 1px; min-width: 0; }
 .kpi-meta em { font-style: normal; color: var(--text-3); font-size: 11.5px; }
 .kpi-meta b { font-weight: 500; color: var(--text); font-size: 13.5px; }
-.spark { position: relative; height: 58px; margin: 2px -4px 0; }
+.spark { position: relative; height: 58px; width: 100%; min-width: 0; overflow: hidden; margin: 2px 0 0; }
+.spark canvas, .chart-box canvas { display: block; width: 100% !important; max-width: 100%; }
 
 /* =========================================================================
    STORY CHART, LEGEND
@@ -594,7 +595,7 @@ select.input { padding-right: 28px; }
 .lg { display: inline-flex; align-items: center; gap: 7px; }
 .lg i { width: 10px; height: 10px; border-radius: 3px; background: var(--c); }
 .lg-line i { height: 2px; border-radius: 2px; width: 14px; }
-.chart-box { position: relative; height: 260px; }
+.chart-box { position: relative; height: 260px; width: 100%; min-width: 0; overflow: hidden; }
 .chart-story { height: 300px; }
 .chart-wide { height: 280px; }
 
